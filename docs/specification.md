@@ -1,6 +1,6 @@
 # Specification: DJI Mini 3 Pro video and telemetry relay to the PC
 
-Revision 4.6. It replaces the original Portuguese specification.
+Revision 4.7. It replaces the original Portuguese specification.
 
 - Revision 2 recorded the F0 decisions.
 - Revision 3 integrated the existing capture and analysis system, [`ssl-aggregator`](https://github.com/LimaBR/ssl-aggregator).
@@ -11,6 +11,7 @@ Revision 4.6. It replaces the original Portuguese specification.
 - Revision 4.4: results of E1 and E2 (F2): Annex B, one access unit per callback, SPS/PPS before every IDR, H.264 High at 1440×1080, SEI as side data only (7.4, V2, V4, V10, V14). RTP timestamp = `pts_ms` × 90; the live-time correction is chosen in F4 (7.5, 10.2, V3, E2). No fixed 1920×1080 assumption: SSL-Vision has no resolution requirement (4, 8.3, 9.1, 11.1, V5, V19, V21).
 - Revision 4.5: F3 results. E10 moves to F4, and 10.2 step 3 becomes a decision of F4. The low-latency Wi-Fi lock is held from F3. Stream-listener watchdog after a drone reconnection (7.3). `drone_logger` video path as built: two pipelines, CSV output until F4, `video_live_NN.mkv`, caps for v4l2sink (8.3, 8.6, 9.1). v4l2loopback needs `max_buffers=4` for SSL-Vision (9.1).
 - Revision 4.6: F4a results. The 26 telemetry keys are verified with `javap` (7.7); telemetry snapshot with `KeyManager.getValue` on aircraft connection and at the start of live streaming and phone recording (7.7); the message format on UDP 5601 is fixed in `docs/protocol.md`; accepted values in `DRONE_EXPECT_*` (8.5); CSV files optional (8.6); `BatchWriter` drops rows after about 1.5 s without a database (8.2, open for F6).
+- Revision 4.7: F4b and F4c results. V18 answered: `t_capture_camera` reaches SSL-Vision through v4l2loopback and identifies the injected frame (9.1, V18). 10.2 decided: step 2 = phone callback time through the beacon fit; step 3 kept, matching by `t_capture_camera`; done in the analysis (10.2, E10). The live resolution follows the camera mode, and SSL-Vision's capture size must match it (9.1); the app locks the camera mode in F5 (7.9). The frame join key also needs `rx_wall` (8.4). Battery display and extended telemetry keys added to F4 (15).
 
 API names marked *verified* were checked against DJI SampleCode-V5 and the
 signatures in `dji-sdk-v5-aircraft-provided:5.20.1` (Appendix A), or against the
@@ -269,7 +270,7 @@ JSON, one message per datagram. Common fields: `type`, `seq` (per type),
   Subscriptions use `KeyManager.getInstance().listen(key, holder, listener)` and are cancelled with `cancelListen(holder)`. A `key_rates` message every 10 s reports the measured update rate of each key.
 
   All 26 keys exist in 5.20.1 (`javap`, F4a): declared in `DJIFlightControllerKey` (`KeyFlightMode` in `FlightControllerKey`), `DJIGimbalKey`, `DJICameraKey` (`KeyCameraStorageInfos` in `CameraKey`), `DJIBatteryKey` and `DJIAirlinkKey`, reached through the public subclasses. A subscription only reports changes, so values that do not change on the ground would never be sent: the keys are subscribed again on each aircraft connection, and a **snapshot** (`KeyManager.getValue` for every key, sent with `"snapshot": true`) is taken on aircraft connection and when live streaming or the phone recording starts. On the bench, `KeyAircraftLocation3D` (no GPS fix) and `KeyNewlyGeneratedMediaFile` (no media yet) have no value. The message fields are in `docs/protocol.md`.
-- **`event`**: `session_start` (codec, resolution, RTP timestamp mode, SSRC, app and MSDK versions, payload size), `session_stop`, `record_start_requested`, `record_started` (when `KeyIsRecording` turns true), `record_stopped`, `media_file`, `camera_config_applied`, `camera_config_snapshot`, `airlink_band`, `gimbal_nadir`, `drop`, `reconnect`, `mime_changed`, `error`.
+- **`event`**: `session_start` (codec, resolution, RTP timestamp mode, SSRC, app and MSDK versions, payload size), `session_stop`, `record_start_requested`, `record_started` (when `KeyIsRecording` turns true), `record_stopped`, `media_file`, `camera_config_applied`, `camera_config_snapshot`, `airlink_band`, `gimbal_nadir`, `drop`, `reconnect`, `mime_changed`, `camera_mode_changed` (F5, 7.9), `error`.
 - **`clock`**: see 7.8.
 
 ### 7.8 One-way clock beacons
@@ -288,7 +289,7 @@ timeout, and failures are logged and shown.
 |---|---|---|
 | 1 | `AirLinkKey.KeyFrequencyBand` = `BAND_5_DOT_8G` | Only if `KeyFrequencyBandRange` contains it; `airlink_band` event |
 | 2 | `KeyCameraMode` = `VIDEO_NORMAL` | Required before changing resolution and frame rate |
-| 3 | `KeyVideoCodecFormat` = `H265` | Expected to set the recording codec **[VERIFY]** |
+| 3 | `KeyVideoCodecFormat` = `H265` | Expected to set the recording codec **[VERIFY]**. Set only in 5.20.1 (no get, no listen in `DJICameraKey`): checked on the recorded file (V12) |
 | 4 | `KeyVideoResolutionFrameRate` from `KeyVideoResolutionFrameRateRange` | `RESOLUTION_3840x2160` at 60 fps. Log which of `RATE_59FPS`, `RATE_60FPS` or `RATE_PRECISE_60FPS` was accepted |
 | 5 | `KeyVideoFileFormat` | MP4 |
 | 6 | `KeyExposureMode` = `MANUAL` | Required for ISO and shutter. Also keeps SSL-Vision's colour calibration valid |
@@ -299,6 +300,7 @@ timeout, and failures are logged and shown.
 | 11 | `KeyCameraVideoCaptionEnabled` = true | Only if `KeySubtitlesSettable`. **Log whether it was accepted** |
 | 12 | Read back everything → `camera_config_applied` | Repeated every 30 s and on reconnection (`camera_config_snapshot`) |
 
+- **Camera mode lock** (app toggle, on by default): the live resolution follows the camera mode (9.1), and the mode can change outside the app (for example with the controller's photo/video button). The app listens to `CameraKey.KeyCameraMode` (declared in the thin `CameraKey`, with get, set and listen in 5.20.1), sends a `camera_mode_changed` event on every change, and with the lock on sets `VIDEO_NORMAL` again. With the lock off the change is only reported.
 - Recording: `KeyStartRecord` / `KeyStopRecord` (`performAction`), confirmed by `KeyIsRecording`.
 - Gimbal: `GimbalKey.KeyRotateByAngle` with `GimbalAngleRotation(mode = ABSOLUTE_ANGLE, pitch = −90.0, rollIgnored = true, yawIgnored = true, duration ≈ 1 s)`.
 - The preset is edited and persisted in the app.
@@ -406,7 +408,10 @@ All tables have `id BIGSERIAL`, `rx_wall TIMESTAMPTZ NOT NULL`, `rx_monotonic DO
 
 Indexes: `(capture_session, segment, frame_idx)` on the frame tables, and `rx_wall`
 on every table. `live_frame` and `phone_frame` are joined on
-`(capture_session, segment, frame_idx)`.
+`(capture_session, segment, frame_idx)` **and `rx_wall` within 2 s**: `frame_idx`
+restarts when the app restarts, so within one `drone_logger` run the three columns
+alone can repeat. A unique key (`ssrc` in `phone_frame`, or `phone_session` in
+`live_frame`) is an open point.
 
 ### 8.5 Configuration check
 
@@ -440,12 +445,10 @@ example the ceiling camera indoors), SSL-Vision runs with several camera threads
 
 - The `v4l2loopback` kernel module creates a virtual camera, for example `/dev/video10` (`video_nr=10 card_label="DJI drone" exclusive_caps=1 max_buffers=4`; SSL-Vision's V4L module requests 3 buffers and fails with the default of 2, see V19 in F3). `drone_logger` writes decoded frames to it; SSL-Vision reads it like a USB webcam.
 - SSL-Vision settings for that camera thread: capture module **V4L**, `cam idx` = the device number, `width` and `height` = the live stream's resolution (SSL-Vision has no requirement on it), `framerate` 30, `pixel format` **YUYV**.
+- The live resolution follows the camera mode: 1440×1080 in photo mode (4:3), 1920×1080 in video mode (16:9, the mode used from F5 on). `drone_logger` follows a change by itself; SSL-Vision does not, and with a different `width` it reads the frames with the wrong line length (garbled image, F4). The expected size is set in `DRONE_EXPECT_*` (8.5), and the app locks the camera mode (7.9).
 - Advantages: SSL-Vision needs **no code changes**; the device survives stream interruptions; `drone_logger` knows exactly when each frame was handed over (`inject_*`), which makes the correction in section 10.2 possible.
-- **[VERIFY] V18:**
-  - Does the V4L2 buffer timestamp written by `v4l2sink` reach SSL-Vision through v4l2loopback (as `t_capture_camera`)?
-  - If it does, `drone_logger` could set it to the frame's estimated capture time, and SSL-Vision would publish it directly.
-  - If not, the correction in section 10.2 is done in the analysis.
-- The V4L module opens `/dev/video<cam idx>` (verified in the source). **[VERIFY] V19:** it accepts YUYV at the live resolution from v4l2loopback.
+- **V18 (answered in F4: yes):** the buffer timestamp reaches SSL-Vision as `t_capture_camera`, in ns. `drone_logger`'s injection `appsrc` uses `do-timestamp=true`, so it is the injection pipeline's running time at hand-over: a constant offset to `inject_wall` within one injection pipeline (residual p99 0.6 ms), restarting when the pipeline is rebuilt. It identifies the injected frame exactly, and the analysis matches on it (10.2). `drone_logger` does not write an estimated capture time into it.
+- The V4L module opens `/dev/video<cam idx>` (verified in the source). **V19 (answered in F3):** it accepts YUYV at the live resolution from v4l2loopback.
 - Alternative, not chosen: forward the RTP packets to a local port and let SSL-Vision's **Video** module decode them through an OpenCV GStreamer pipeline. It also needs no SSL-Vision change, but `t_capture_camera` would be a synthetic `k/30` value, decoding moves into SSL-Vision, and an interruption ends the capture until it is restarted by hand.
 
 ### 9.2 4K replay after the flight (conditional, F7)
@@ -481,12 +484,16 @@ family as `rx_wall`), so that Stage 1 can match the LED edges against
 
 ### 10.2 Live: per-frame correction (analysis)
 
-1. **Phone clock → PC clock:** offset + drift from `drone.clock_beacon` (bias of about 1–3 ms).
-2. **Estimated capture time of each live frame:** chosen in the F4 analysis. E2 (F2) showed that `pts_ms` is UTC epoch milliseconds that moves with the arrival times (correlation 0.91, sd of `t_rx − pts` about 4 ms), not a fixed-rate encoder clock, and that neither `pts_ms` nor the arrival times fit a regular 30 fps grid. The two options considered before E2 (map `pts_ms` through the lower envelope of `(arrival − pts)`, or fit a regular 30 fps grid) therefore do not apply as they are.
+Done offline by `ssl-aggregator/analysis/drone_timecorr.py` (logic in `drone_time.py`), per vision session and drone `camera_id`. It writes `t_capture` and `t_capture_est` per `frame_number`.
 
-   The constant part of the latency remains, and Stage 1 absorbs it.
-3. **(Decided in F4)** **Match** each SSL-Vision frame (`vision.*`, drone `camera_id`) to a `drone.live_frame` by `t_capture` ≈ `inject_wall` (nearest, within a few ms). Then replace `t_capture` with the estimated capture time. Stage 1 already absorbs the constant latency and the drift; this step only removes per-frame jitter. Since `pts_ms` itself follows the arrival times (E2), it would remove only the PC-side part of that jitter. F4 decides, from E10 and the analysis data, whether the step is needed; if not, it is dropped.
+1. **Phone clock → PC clock:** per phone session, a robust line (offset + drift) through the lower envelope of `d = rx_kernel_ns − t_ph_ns` from `drone.clock_beacon` (minimum per 10 s window). E7: residual below 2 ms over 62 min; drift 1.6–2.5 ppm.
+2. **Estimated capture time of each live frame (decided in F4):** the phone callback time `t_rx_ns` of the frame (`drone.phone_frame`), mapped through step 1. E2 (F2) showed that `pts_ms` is UTC epoch milliseconds that moves with the arrival times (correlation 0.91, sd of `t_rx − pts` about 4 ms), not a fixed-rate encoder clock, and that neither `pts_ms` nor the arrival times fit a regular 30 fps grid; the two options considered before E2 (map `pts_ms` through the lower envelope of `(arrival − pts)`, or fit a regular 30 fps grid) therefore do not apply. `t_rx_ns` removes the Wi-Fi and PC-side jitter; the camera → phone part remains. Whether `pts_ms` does better is checked against the LED edges in E8.
+
+   The constant part of the latency (camera → phone link, minimal one-way delay) remains, and Stage 1 absorbs it.
+3. **Match and replace (decided in F4: kept).** Each SSL-Vision frame (`vision.*`, drone `camera_id`) is matched to its injected `drone.live_frame` by **`t_capture_camera`** (V18): within one injection pipeline, `inject_wall − t_capture_camera` is constant (taken as the median over the frames matched by time), and the nearest `inject_wall` within 5 ms is the frame. Rows without `t_capture_camera` fall back to the last injection at or before `t_capture` (within 100 ms); in E10 that rule picked a neighbouring frame in 3.8 % of the frames, because frames arrive in bursts. Then `t_capture` is replaced with the estimated capture time. In E10 this removes a jitter of 11.6 ms sd (p95 +26 ms), almost all of it Wi-Fi: about 50 % of a frame interval in a frame-to-frame velocity.
 4. **Stage 1** as today: the robust linear fit to the LED edges absorbs the remaining offset and any rate error.
+
+`drone_logger` does not write the estimated capture time into the injected frames' timestamps (the option of 9.1, V18): it would need the clock fit in real time, and the analysis gives the same result.
 
 ### 10.3 Replay: file time map (analysis)
 
@@ -536,6 +543,8 @@ frame. The drone's attitude and velocity telemetry is kept for diagnostics.
 Sunlight and shadows change the colours. Manual exposure and fixed white balance
 (section 7.9) keep the image stable during a flight. SSL-Vision's colour
 thresholds must be calibrated on site, and probably again if the light changes.
+This is done live, on the drone image, before each capture. SSL-Vision's robot
+detection limits that depend on the drone's height are listed in `docs/results/f4.md`.
 
 ---
 
@@ -566,7 +575,7 @@ drone detections.
 | V3 | Reference of `presentationTimeMs`. Answered: UTC epoch ms, monotonic, tracks arrival; not a fixed-rate encoder clock. RTP timestamp = `pts_ms` × 90 | E2 (F2) |
 | V4 | SPS/PPS before every IDR? Answered: yes | E1 (F2) |
 | V5 | Live stream keeps its resolution and 30 fps while recording 4K/60 H.265? (1440×1080 measured in F2, camera mode not set; checked again in video mode) | F5, E3 |
-| V7 | Real update rate of the attitude and gimbal keys (on the bench most keys only change rarely: needs a flight) | `key_rates` |
+| V7 | Real update rate of the attitude and gimbal keys (on the bench most keys only change rarely: needs a flight). Partly answered: in a steady hover about 5 Hz (aircraft attitude) and 6 Hz (gimbal attitude); subscriptions report changes only | `key_rates` |
 | V10 | Codec actually delivered on the live stream. Answered: H.264 High, level 4.0 | E1 (F2) |
 | V11 | Camera index value for the Mini 3 Pro. Answered: `LEFT_OR_MAIN` | F1 log |
 | V12 | `KeyVideoCodecFormat` sets the recording codec | F5, read back + file check |
@@ -574,7 +583,7 @@ drone detections.
 | V14 | Content of the SEI entries (any capture timestamp?). Partly answered: side data only, type 240, 25 bytes per frame; format undocumented, no field identified as a capture timestamp | E1 (F2) |
 | V16 | `KeyFrequencyBand` can be set to 5.8 GHz on the Mini 3 Pro in Brazil | F5 |
 | V17 | Latency from `record_started` to the first frame of the 4K file | E3 |
-| V18 | V4L2 buffer timestamp passes through v4l2loopback to SSL-Vision's `t_capture_camera` | E10 (F4) |
+| V18 | V4L2 buffer timestamp passes through v4l2loopback to SSL-Vision's `t_capture_camera`. Answered: yes; it is the injection pipeline's running time and identifies the injected frame (9.1) | E10 (F4) |
 | V19 | SSL-Vision's V4L module accepts YUYV at the live resolution from v4l2loopback (it opens `/dev/video<cam idx>`, verified in the source). Answered: yes, at 1440×1080, with v4l2loopback `max_buffers=4` | F3 bench |
 | V20 | SSL-Vision builds on Ubuntu 24.04 (its install script supports 20.04–24.04; Qt5 packages must exist). Built in `~/PUC/ssl-vision` (`bin/vision` exists); it runs on the same PC as the loggers. Confirmed | Environment setup, before F3 |
 | V21 | Real video field of view of the Mini 3 Pro at 4K and at the live resolution | E9 (field calibration) |
@@ -613,8 +622,8 @@ Prerequisites outside the code:
 | F1 | Android project from the sample, registration, connection, Compose UI with pilot view, screen kept on. `ssl-aggregator` added as a submodule | Stable connection; V11 |
 | F2 | Stream listener + phone recording (user start/stop, 7.10) with per-callback metadata and SEI | E1, E2 |
 | F3 | NAL parser, RTP packetizer + extension, unicast sender, "Live streaming" toggle. `drone_logger` video path: unicast receiver in `libcommon`, frame assembly, pipeline with `.mkv`, **v4l2loopback injection**, display, optional packet CSV. SSL-Vision reading the virtual camera. `docs/protocol.md`. Low-latency Wi-Fi lock | E4, V19 |
-| F4 | Telemetry, events, clock beacons. `drone_logger`: schema `drone`, batch writers, configuration check. `vision_logger`: `t_capture_camera`, `capture_session`, `source`. Grafana panels, `export.sh`. Analysis: beacon fit and live-frame correction (10.2), including the decision on step 3 | E7, E10 |
-| F5 | Drone configuration state machine (O3 band, H.265, 4K/60, exposure, WB, colour, subtitles), recording, gimbal | E3 |
+| F4 | Telemetry, events, clock beacons. `drone_logger`: schema `drone`, batch writers, configuration check. `vision_logger`: `t_capture_camera`, `capture_session`, `source`. Grafana panels, `export.sh`. Analysis: beacon fit and live-frame correction (10.2), including the decision on step 3. Battery line in the app (7.11) and extended telemetry keys (7.7) | E7, E10 |
+| F5 | Drone configuration state machine (O3 band, H.265, 4K/60, exposure, WB, colour, subtitles), camera mode lock (7.9), recording, gimbal | E3 |
 | F6 | Foreground service, locks, network callbacks, reconnection, final UI | E5, E6, E9, then E8 |
 | F7 (conditional) | Only if E9 shows that live detection is not good enough: 4K replay workflow (9.2) and its time map (10.3) | E8 with replay |
 | Later | Multicast transport (if wanted); RFC 7798 packetizer only if the live stream is H.265 | — |
