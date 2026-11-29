@@ -40,11 +40,20 @@ import com.rufino.djirelay.net.LiveState
 import com.rufino.djirelay.sdk.SdkState
 import com.rufino.djirelay.storage.RecorderState
 import com.rufino.djirelay.stream.StreamStats
+import com.rufino.djirelay.telemetry.BatteryState
 import dji.sdk.keyvalue.value.common.ComponentIndexType
 
 private val Ok = Color(0xFF81C784)
 private val Bad = Color(0xFFE57373)
 private val Neutral = Color(0xFFB0BEC5)
+private val Warn = Color(0xFFFFD54F)
+
+/** White normally, yellow on the low-battery warning, red on the serious one. */
+private fun batteryColor(b: BatteryState): Color = when {
+    b.seriousLow -> Bad
+    b.low -> Warn
+    else -> Color.White
+}
 
 /** Status panel on the left, pilot view on the right. */
 @Composable
@@ -53,6 +62,7 @@ fun StatusScreen(
     stream: StreamStats,
     recorder: RecorderState,
     live: LiveState,
+    battery: BatteryState,
     onPcIpChange: (String) -> Unit,
     onLiveStreamingChange: (Boolean) -> Unit,
     locationGranted: Boolean,
@@ -67,6 +77,7 @@ fun StatusScreen(
                 stream = stream,
                 recorder = recorder,
                 live = live,
+                battery = battery,
                 onPcIpChange = onPcIpChange,
                 onLiveStreamingChange = onLiveStreamingChange,
                 locationGranted = locationGranted,
@@ -87,7 +98,21 @@ fun StatusScreen(
                 when {
                     !pilotViewOn -> Placeholder("Pilot view off")
                     !canShow -> Placeholder("Waiting for the drone camera")
-                    else -> PilotView(cameraIndex = state.cameraIndex, modifier = Modifier.fillMaxSize())
+                    else -> {
+                        PilotView(cameraIndex = state.cameraIndex, modifier = Modifier.fillMaxSize())
+                        // Battery over the video: DJI Fly is closed while the app runs.
+                        Text(
+                            "Battery  ${battery.text()}",
+                            color = batteryColor(battery),
+                            fontSize = 15.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .background(Color(0x99000000))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
         }
@@ -100,6 +125,7 @@ private fun StatusPanel(
     stream: StreamStats,
     recorder: RecorderState,
     live: LiveState,
+    battery: BatteryState,
     onPcIpChange: (String) -> Unit,
     onLiveStreamingChange: (Boolean) -> Unit,
     locationGranted: Boolean,
@@ -139,6 +165,7 @@ private fun StatusPanel(
         Item("Product", state.productType ?: "-")
         Item("Product id", state.productId?.toString() ?: "-")
         Item("Firmware", state.aircraftFirmware ?: "-")
+        Item("Battery", battery.text(), batteryColor(battery))
 
         Section("Remote controller")
         Item("Connection", if (state.rcConnected) "connected" else "disconnected", if (state.rcConnected) Ok else Bad)

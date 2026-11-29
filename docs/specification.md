@@ -264,12 +264,22 @@ JSON, one message per datagram. Common fields: `type`, `seq` (per type),
   | Flight controller | `KeyAircraftAttitude`, `KeyAircraftVelocity`, `KeyAircraftLocation3D`, `KeyUltrasonicHeight` (dm), `KeyTakeoffLocationAltitude`, `KeyGPSSatelliteCount`, `KeyGPSSignalLevel`, `KeyFlightMode`, `KeyAreMotorsOn`, `KeyIsFlying`, `KeyWindSpeed`, `KeyWindDirection`, `KeyWindWarning`, `KeyIsLowBatteryWarning`, `KeyIsSeriousLowBatteryWarning` |
   | Gimbal | `KeyGimbalAttitude`, `KeyYawRelativeToAircraftHeading` |
   | Camera | `KeyIsRecording`, `KeyRecordingTime`, `KeyCameraStorageInfos`, `KeyNewlyGeneratedMediaFile` |
-  | Battery | `KeyChargeRemainingInPercent`, `KeyVoltage` |
+  | Battery | `KeyChargeRemainingInPercent`, `KeyVoltage` (mV) |
   | Air link | `KeyFrequencyBand`, `KeyUpLinkQuality`, `KeyDownLinkQuality` |
+
+  Extended set (F4d, 47 keys, each with get and listen in 5.20.1, read from the key declarations' static initialisers with `javap -c`):
+
+  | Group | Keys |
+  |---|---|
+  | Flight controller | `KeyAltitude`, `KeyAircraftLocation`, `KeyCompassHeading`, `KeyFlightTimeInSeconds`, `KeyRemainingFlightTime` (unit not documented), `KeyLowBatteryRTHInfo` (`remainingFlightTime` in s, documented; used by DJI's UX SDK), `KeyBatteryPercentNeededToGoHome`, `KeyTimeNeededToGoHome`, `KeyShouldGoHome`, `KeyHomeLocation`, `KeyIsHomeLocationSet`, `KeyGoHomeState`, `KeyAutoRTHReason`, `KeyFCFlightMode`, `KeyIsVisionSensorUsed`, `KeyVisionPositioningLevel`, `KeyIsNearHeightLimit`, `KeyIsNearDistanceLimit`, `KeyCompassHasError`, `KeyIsLandingConfirmationNeeded` |
+  | Gimbal | `KeyGimbalJointAttitude`, `KeyGimbalCMode` |
+  | Camera | `KeyCameraMode` (declared in `CameraKey`), `KeyVideoResolutionFrameRate`, `KeyExposureSettings`, `KeyExposureMode`, `KeyISO`, `KeyShutterSpeed`, `KeyWhiteBalance`, `KeyExposureCompensation`, `KeyCameraFocusMode`, `KeyCameraTemperatureState`, `KeyIsShootingPhoto` |
+  | Battery | `KeyCurrent`, `KeyBatteryTemperature`, `KeyCellVoltages`, `KeyChargeRemaining`, `KeyFullChargeCapacity`, `KeyNumberOfDischarges`, `KeySerialNumber` |
+  | Air link | `KeyLinkSignalQuality`, `KeyRcAntennaRssi`, `KeyAircraftAntennaRssi`, `KeyDynamicDataRate`, `KeySDRCurrentDataRate`, `KeyChannelNumber`, `KeyBandwidth` |
 
   Subscriptions use `KeyManager.getInstance().listen(key, holder, listener)` and are cancelled with `cancelListen(holder)`. A `key_rates` message every 10 s reports the measured update rate of each key.
 
-  All 26 keys exist in 5.20.1 (`javap`, F4a): declared in `DJIFlightControllerKey` (`KeyFlightMode` in `FlightControllerKey`), `DJIGimbalKey`, `DJICameraKey` (`KeyCameraStorageInfos` in `CameraKey`), `DJIBatteryKey` and `DJIAirlinkKey`, reached through the public subclasses. A subscription only reports changes, so values that do not change on the ground would never be sent: the keys are subscribed again on each aircraft connection, and a **snapshot** (`KeyManager.getValue` for every key, sent with `"snapshot": true`) is taken on aircraft connection and when live streaming or the phone recording starts. On the bench, `KeyAircraftLocation3D` (no GPS fix) and `KeyNewlyGeneratedMediaFile` (no media yet) have no value. The message fields are in `docs/protocol.md`.
+  All 73 keys exist in 5.20.1 (`javap`, F4a and F4d): declared in `DJIFlightControllerKey` (`KeyFlightMode` in `FlightControllerKey`), `DJIGimbalKey`, `DJICameraKey` (`KeyCameraStorageInfos` in `CameraKey`), `DJIBatteryKey` and `DJIAirlinkKey`, reached through the public subclasses. A subscription only reports changes, so values that do not change on the ground would never be sent: the keys are subscribed again on each aircraft connection, and a **snapshot** (`KeyManager.getValue` for every key, sent with `"snapshot": true`) is taken on aircraft connection and when live streaming or the phone recording starts. On the bench, `KeyAircraftLocation3D` (no GPS fix) and `KeyNewlyGeneratedMediaFile` (no media yet) have no value. The message fields are in `docs/protocol.md`.
 - **`event`**: `session_start` (codec, resolution, RTP timestamp mode, SSRC, app and MSDK versions, payload size), `session_stop`, `record_start_requested`, `record_started` (when `KeyIsRecording` turns true), `record_stopped`, `media_file`, `camera_config_applied`, `camera_config_snapshot`, `airlink_band`, `gimbal_nadir`, `drop`, `reconnect`, `mime_changed`, `camera_mode_changed` (F5, 7.9), `error`.
 - **`clock`**: see 7.8.
 
@@ -328,6 +338,7 @@ for debugging.
 ### 7.11 UI (Compose)
 
 - **Status:** SDK registered, drone connected, O3 band, codec/resolution/fps, send rate, frames/s, drops, recording, microSD free space, battery, GPS, height, subtitles accepted.
+- **Battery** (F4d): one line in the status panel and over the pilot view (DJI Fly is closed while the app runs): charge %, pack voltage, and the remaining flight time from `KeyLowBatteryRTHInfo`, for example `37 %  7.15 V  ~12 min`. White normally, yellow on `KeyIsLowBatteryWarning`, red on `KeyIsSeriousLowBatteryWarning`. It is shown also when live streaming is off.
 - **Controls:** "Live streaming" on/off (relay to the PC), "Phone recording" start/stop (7.10), "Drone recording (microSD)" start/stop, apply and edit the preset, gimbal nadir, PC IP, pilot view on/off.
 - **Alerts:** low battery, link loss, PC unreachable.
 - The screen is kept on for the whole session. The app never sends flight commands.

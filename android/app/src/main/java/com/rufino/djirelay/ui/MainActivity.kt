@@ -23,6 +23,7 @@ import com.rufino.djirelay.net.LiveSender
 import com.rufino.djirelay.sdk.SdkController
 import com.rufino.djirelay.storage.PhoneRecorder
 import com.rufino.djirelay.stream.StreamReceiver
+import com.rufino.djirelay.telemetry.TelemetryCollector
 
 class MainActivity : ComponentActivity() {
 
@@ -57,12 +58,14 @@ class MainActivity : ComponentActivity() {
                 val stream by StreamReceiver.stats.collectAsStateWithLifecycle()
                 val recorder by PhoneRecorder.state.collectAsStateWithLifecycle()
                 val live by LiveSender.state.collectAsStateWithLifecycle()
+                val battery by TelemetryCollector.battery.collectAsStateWithLifecycle()
                 var pilotViewOn by rememberSaveable { mutableStateOf(true) }
                 StatusScreen(
                     state = state,
                     stream = stream,
                     recorder = recorder,
                     live = live,
+                    battery = battery,
                     onPcIpChange = { ip -> LiveSender.setPcIp(ip) },
                     onLiveStreamingChange = { on ->
                         Log.i(SdkController.TAG, "live streaming ${if (on) "on" else "off"} requested")

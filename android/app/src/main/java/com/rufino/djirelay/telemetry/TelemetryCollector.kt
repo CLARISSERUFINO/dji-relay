@@ -14,13 +14,18 @@ import dji.sdk.keyvalue.key.KeyTools
 import dji.sdk.keyvalue.value.base.DJIValue
 import dji.sdk.keyvalue.value.camera.CameraStorageInfo
 import dji.sdk.keyvalue.value.camera.CameraStorageInfos
+import dji.sdk.keyvalue.value.flightcontroller.LowBatteryRTHInfo
 import dji.v5.common.callback.CommonCallbacks
 import dji.v5.common.error.IDJIError
 import dji.v5.manager.KeyManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +41,9 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Every 10 s a `key_rates` message reports the measured update rate of each key (V7).
  * Values: DJIValue -> toJson(); enums -> name; numbers, booleans, strings as they are;
- * CameraStorageInfos -> built from its getters.
+ * lists element by element; CameraStorageInfos -> built from its getters.
+ *
+ * The battery keys also feed [battery], shown in the UI.
  */
 object TelemetryCollector {
 
@@ -59,22 +66,85 @@ object TelemetryCollector {
         Entry("KeyWindWarning", FlightControllerKey.KeyWindWarning),
         Entry("KeyIsLowBatteryWarning", FlightControllerKey.KeyIsLowBatteryWarning),
         Entry("KeyIsSeriousLowBatteryWarning", FlightControllerKey.KeyIsSeriousLowBatteryWarning),
+        Entry("KeyAltitude", FlightControllerKey.KeyAltitude),
+        Entry("KeyAircraftLocation", FlightControllerKey.KeyAircraftLocation),
+        Entry("KeyCompassHeading", FlightControllerKey.KeyCompassHeading),
+        Entry("KeyFlightTimeInSeconds", FlightControllerKey.KeyFlightTimeInSeconds),
+        Entry("KeyRemainingFlightTime", FlightControllerKey.KeyRemainingFlightTime),
+        Entry("KeyLowBatteryRTHInfo", FlightControllerKey.KeyLowBatteryRTHInfo),
+        Entry("KeyBatteryPercentNeededToGoHome", FlightControllerKey.KeyBatteryPercentNeededToGoHome),
+        Entry("KeyTimeNeededToGoHome", FlightControllerKey.KeyTimeNeededToGoHome),
+        Entry("KeyShouldGoHome", FlightControllerKey.KeyShouldGoHome),
+        Entry("KeyHomeLocation", FlightControllerKey.KeyHomeLocation),
+        Entry("KeyIsHomeLocationSet", FlightControllerKey.KeyIsHomeLocationSet),
+        Entry("KeyGoHomeState", FlightControllerKey.KeyGoHomeState),
+        Entry("KeyAutoRTHReason", FlightControllerKey.KeyAutoRTHReason),
+        Entry("KeyFCFlightMode", FlightControllerKey.KeyFCFlightMode),
+        Entry("KeyIsVisionSensorUsed", FlightControllerKey.KeyIsVisionSensorUsed),
+        Entry("KeyVisionPositioningLevel", FlightControllerKey.KeyVisionPositioningLevel),
+        Entry("KeyIsNearHeightLimit", FlightControllerKey.KeyIsNearHeightLimit),
+        Entry("KeyIsNearDistanceLimit", FlightControllerKey.KeyIsNearDistanceLimit),
+        Entry("KeyCompassHasError", FlightControllerKey.KeyCompassHasError),
+        Entry("KeyIsLandingConfirmationNeeded", FlightControllerKey.KeyIsLandingConfirmationNeeded),
         // Gimbal
         Entry("KeyGimbalAttitude", GimbalKey.KeyGimbalAttitude),
         Entry("KeyYawRelativeToAircraftHeading", GimbalKey.KeyYawRelativeToAircraftHeading),
+        Entry("KeyGimbalJointAttitude", GimbalKey.KeyGimbalJointAttitude),
+        Entry("KeyGimbalCMode", GimbalKey.KeyGimbalCMode),
         // Camera
         Entry("KeyIsRecording", CameraKey.KeyIsRecording),
         Entry("KeyRecordingTime", CameraKey.KeyRecordingTime),
         Entry("KeyCameraStorageInfos", CameraKey.KeyCameraStorageInfos),
         Entry("KeyNewlyGeneratedMediaFile", CameraKey.KeyNewlyGeneratedMediaFile),
+        Entry("KeyCameraMode", CameraKey.KeyCameraMode),
+        Entry("KeyVideoResolutionFrameRate", CameraKey.KeyVideoResolutionFrameRate),
+        Entry("KeyExposureSettings", CameraKey.KeyExposureSettings),
+        Entry("KeyExposureMode", CameraKey.KeyExposureMode),
+        Entry("KeyISO", CameraKey.KeyISO),
+        Entry("KeyShutterSpeed", CameraKey.KeyShutterSpeed),
+        Entry("KeyWhiteBalance", CameraKey.KeyWhiteBalance),
+        Entry("KeyExposureCompensation", CameraKey.KeyExposureCompensation),
+        Entry("KeyCameraFocusMode", CameraKey.KeyCameraFocusMode),
+        Entry("KeyCameraTemperatureState", CameraKey.KeyCameraTemperatureState),
+        Entry("KeyIsShootingPhoto", CameraKey.KeyIsShootingPhoto),
         // Battery
         Entry("KeyChargeRemainingInPercent", BatteryKey.KeyChargeRemainingInPercent),
         Entry("KeyVoltage", BatteryKey.KeyVoltage),
+        Entry("KeyCurrent", BatteryKey.KeyCurrent),
+        Entry("KeyBatteryTemperature", BatteryKey.KeyBatteryTemperature),
+        Entry("KeyCellVoltages", BatteryKey.KeyCellVoltages),
+        Entry("KeyChargeRemaining", BatteryKey.KeyChargeRemaining),
+        Entry("KeyFullChargeCapacity", BatteryKey.KeyFullChargeCapacity),
+        Entry("KeyNumberOfDischarges", BatteryKey.KeyNumberOfDischarges),
+        Entry("KeySerialNumber", BatteryKey.KeySerialNumber),
         // Air link
         Entry("KeyFrequencyBand", AirLinkKey.KeyFrequencyBand),
         Entry("KeyUpLinkQuality", AirLinkKey.KeyUpLinkQuality),
         Entry("KeyDownLinkQuality", AirLinkKey.KeyDownLinkQuality),
+        Entry("KeyLinkSignalQuality", AirLinkKey.KeyLinkSignalQuality),
+        Entry("KeyRcAntennaRssi", AirLinkKey.KeyRcAntennaRssi),
+        Entry("KeyAircraftAntennaRssi", AirLinkKey.KeyAircraftAntennaRssi),
+        Entry("KeyDynamicDataRate", AirLinkKey.KeyDynamicDataRate),
+        Entry("KeySDRCurrentDataRate", AirLinkKey.KeySDRCurrentDataRate),
+        Entry("KeyChannelNumber", AirLinkKey.KeyChannelNumber),
+        Entry("KeyBandwidth", AirLinkKey.KeyBandwidth),
     )
+
+    private val _battery = MutableStateFlow(BatteryState())
+    /** Drone battery for the UI, from the battery keys (also when live streaming is off). */
+    val battery: StateFlow<BatteryState> = _battery.asStateFlow()
+
+    private fun updateBattery(name: String, v: Any?) {
+        when (name) {
+            "KeyChargeRemainingInPercent" -> (v as? Int)?.let { p -> _battery.update { it.copy(percent = p) } }
+            "KeyVoltage" -> (v as? Int)?.let { mv -> _battery.update { it.copy(voltageMv = mv) } }
+            "KeyLowBatteryRTHInfo" -> (v as? LowBatteryRTHInfo)?.remainingFlightTime?.let { s ->
+                _battery.update { it.copy(remainingFlightS = s) }
+            }
+            "KeyIsLowBatteryWarning" -> (v as? Boolean)?.let { b -> _battery.update { it.copy(low = b) } }
+            "KeyIsSeriousLowBatteryWarning" -> (v as? Boolean)?.let { b -> _battery.update { it.copy(seriousLow = b) } }
+        }
+    }
 
     private val counts = ConcurrentHashMap<String, AtomicLong>()
     @Volatile private var started = false
@@ -99,6 +169,8 @@ object TelemetryCollector {
                     if (connected) {
                         subscribeAll("aircraft connected")
                         snapshot("aircraft connected")
+                    } else {
+                        _battery.value = BatteryState()
                     }
                 }
         }
@@ -144,6 +216,7 @@ object TelemetryCollector {
         val key = KeyTools.createKey(info)
         KeyManager.getInstance().getValue(key, object : CommonCallbacks.CompletionCallbackWithParam<T> {
             override fun onSuccess(value: T) {
+                updateBattery(name, value)
                 MessageBus.publish("telemetry") { o ->
                     o.put("key", name)
                     o.put("value", toJsonValue(value))
@@ -172,6 +245,7 @@ object TelemetryCollector {
         val key = KeyTools.createKey(e.info as DJIKeyInfo<Any>)
         KeyManager.getInstance().listen(key, this, true) { _, newValue ->
             counts[e.name]?.incrementAndGet()
+            updateBattery(e.name, newValue)
             MessageBus.publish("telemetry") { o ->
                 o.put("key", e.name)
                 o.put("value", toJsonValue(newValue))
