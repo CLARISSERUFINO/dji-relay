@@ -1,6 +1,6 @@
 # Specification: DJI Mini 3 Pro video and telemetry relay to the PC
 
-Revision 4.7. It replaces the original Portuguese specification.
+Revision 4.8. It replaces the original Portuguese specification.
 
 - Revision 2 recorded the F0 decisions.
 - Revision 3 integrated the existing capture and analysis system, [`ssl-aggregator`](https://github.com/LimaBR/ssl-aggregator).
@@ -12,6 +12,7 @@ Revision 4.7. It replaces the original Portuguese specification.
 - Revision 4.5: F3 results. E10 moves to F4, and 10.2 step 3 becomes a decision of F4. The low-latency Wi-Fi lock is held from F3. Stream-listener watchdog after a drone reconnection (7.3). `drone_logger` video path as built: two pipelines, CSV output until F4, `video_live_NN.mkv`, caps for v4l2sink (8.3, 8.6, 9.1). v4l2loopback needs `max_buffers=4` for SSL-Vision (9.1).
 - Revision 4.6: F4a results. The 26 telemetry keys are verified with `javap` (7.7); telemetry snapshot with `KeyManager.getValue` on aircraft connection and at the start of live streaming and phone recording (7.7); the message format on UDP 5601 is fixed in `docs/protocol.md`; accepted values in `DRONE_EXPECT_*` (8.5); CSV files optional (8.6); `BatchWriter` drops rows after about 1.5 s without a database (8.2, open for F6).
 - Revision 4.7: F4b and F4c results. V18 answered: `t_capture_camera` reaches SSL-Vision through v4l2loopback and identifies the injected frame (9.1, V18). 10.2 decided: step 2 = phone callback time through the beacon fit; step 3 kept, matching by `t_capture_camera`; done in the analysis (10.2, E10). The live resolution follows the camera mode, and SSL-Vision's capture size must match it (9.1); the app locks the camera mode in F5 (7.9). The frame join key also needs `rx_wall` (8.4). Battery display and extended telemetry keys added to F4 (15).
+- Revision 4.8: F5 and E3 results. The aircraft splits a recording into files of about 3.76 GB with no frame lost between them, and the file timeline runs about 2700 ppm slow against the PC clock: 10.3 maps file time with the rate measured in E3, not the container's frame rate, from `t_start` = `record_started` + V17; the `media_file` events are a check (9.2, 10.3, V17). V5, V12, V13 and V16 answered (13).
 
 API names marked *verified* were checked against DJI SampleCode-V5 and the
 signatures in `dji-sdk-v5-aircraft-provided:5.20.1` (Appendix A), or against the
@@ -299,15 +300,15 @@ timeout, and failures are logged and shown.
 |---|---|---|
 | 1 | `AirLinkKey.KeyFrequencyBand` = `BAND_5_DOT_8G` | Only if `KeyFrequencyBandRange` contains it; `airlink_band` event |
 | 2 | `KeyCameraMode` = `VIDEO_NORMAL` | Required before changing resolution and frame rate |
-| 3 | `KeyVideoCodecFormat` = `H265` | Expected to set the recording codec **[VERIFY]**. Set only in 5.20.1 (no get, no listen in `DJICameraKey`): checked on the recorded file (V12) |
-| 4 | `KeyVideoResolutionFrameRate` from `KeyVideoResolutionFrameRateRange` | `RESOLUTION_3840x2160` at 60 fps. Log which of `RATE_59FPS`, `RATE_60FPS` or `RATE_PRECISE_60FPS` was accepted |
+| 3 | `KeyVideoCodecFormat` = `H265` | Set only in 5.20.1 (no get, no listen in `DJICameraKey`). The Mini 3 Pro answers `REQUEST_HANDLER_NOT_FOUND`: the step is reported as not supported, and the codec is the one stored on the drone by DJI Fly (V12) |
+| 4 | `KeyVideoResolutionFrameRate` from `KeyVideoResolutionFrameRateRange` | `RESOLUTION_3840x2160` at 60 fps, preferring `RATE_60FPS`, then `RATE_PRECISE_60FPS`, then `RATE_59FPS`. The Mini 3 Pro accepts `RATE_60FPS` and writes a 60000/1001 container (10.3) |
 | 5 | `KeyVideoFileFormat` | MP4 |
 | 6 | `KeyExposureMode` = `MANUAL` | Required for ISO and shutter. Also keeps SSL-Vision's colour calibration valid |
 | 7 | `KeyISO`, `KeyShutterSpeed` | From the app preset; validate against the range keys |
 | 8 | `KeyWhiteBalance` | Fixed, for example 5500 K. Same reason as step 6 |
 | 9 | `KeyCameraColor` from `KeyCameraColorRange` | Read the range after steps 3–4 |
 | 10 | `KeyCameraFocusMode`, `KeyAntiFlicker` | Mini 3 Pro: `MANUAL`/`AF` only; antiflicker off outdoors |
-| 11 | `KeyCameraVideoCaptionEnabled` = true | Only if `KeySubtitlesSettable`. **Log whether it was accepted** |
+| 11 | `KeyCameraVideoCaptionEnabled` = true | Unless `KeySubtitlesSettable` is false. Accepted on the Mini 3 Pro, although `KeySubtitlesSettable` does not answer (V13) |
 | 12 | Read back everything → `camera_config_applied` | Repeated every 30 s and on reconnection (`camera_config_snapshot`) |
 
 - **Camera mode lock** (app toggle, on by default): the live resolution follows the camera mode (9.1), and the mode can change outside the app (for example with the controller's photo/video button). The app listens to `CameraKey.KeyCameraMode` (declared in the thin `CameraKey`, with get, set and listen in 5.20.1), sends a `camera_mode_changed` event on every change, and with the lock on sets `VIDEO_NORMAL` again. With the lock off the change is only reported.
@@ -468,7 +469,7 @@ Implemented only if E9 shows that SSL-Vision's live detection is not good enough
 (section 11.1). The `source` and `t_capture_camera` columns are still added in F4,
 because they cost little and keep this path open.
 
-- SSL-Vision's **Video** module opens the MP4 (`cv::VideoCapture`; OpenCV's FFmpeg backend decodes H.265). It sets `t_capture_camera = k / fps` from the start of the file, using the container's frame rate.
+- SSL-Vision's **Video** module opens the MP4 (`cv::VideoCapture`; OpenCV's FFmpeg backend decodes H.265). It sets `t_capture_camera = k / fps` from the start of the file, using the container's frame rate. That is file time, not real time: 10.3 maps it to the PC clock.
 - SSL-Vision processes the file as fast as it can. `t_capture` is then the replay time and is meaningless, but `t_capture_camera` gives the exact frame time within the file.
 - During a replay, `vision_logger` runs with `VISION_SOURCE=replay:<file name>`, so the rows never mix with live data.
 - The replay needs its own SSL-Vision calibration, because pixel coordinates at 4K differ from those of the live stream.
@@ -508,14 +509,34 @@ Done offline by `ssl-aggregator/analysis/drone_timecorr.py` (logic in `drone_tim
 
 ### 10.3 Replay: file time map (analysis)
 
-1. **File start on the PC clock:**
-   - from `record_started` / `media_file` (mapped through step 1 of 10.2);
-   - cross-checked with the LED edges seen in the live video;
-   - and with the `.SRT` date and time, if subtitles were accepted.
+The aircraft splits one recording into files of about 3.76 GB (the FAT32 limit; 197 s
+at 152 Mb/s), one `media_file` event per file. No frame is lost between files (E3), so
+one recording is one continuous file timeline: `F` = file time since the start of
+the recording, the durations of the earlier files plus the MP4 time within the file.
+Every file of a recording is needed to map any of them.
 
-   The latency from `record_started` to the first recorded frame is estimated in E3 (V17).
-2. **Frame k:** `t_start + t_capture_camera_k`. Use the MP4 timestamps and the container frame rate, never a nominal 60, since the real rate may be 59.94.
-3. **Stage 1** refines the result with the LED edges.
+1. **Start on the PC clock:** `t_start = record_started + V17`, with `record_started`
+   mapped through step 1 of 10.2. V17 = +122 ms (E3), in the time base of the live
+   frames' estimated capture times (10.2 step 2), so both paths share one constant
+   offset to the real capture time, which Stage 1 absorbs.
+2. **Rate:** the file timeline does not run at the container rate. In E3 it ran
+   **2717 ppm slow** against the PC clock, constant over the 10 min recording (6.5 ms
+   residual from a straight line): a 60000/1001 container held about 60.10 real
+   frames per second, an error of about 0.5 s at the end of each 197 s file. The
+   scale `s` = 1 − 2717 ppm is a constant from E3. The `media_file` events are a
+   check, not a fit: each arrives 3–131 ms after its file ends (less for later
+   files), so a rate fitted to them was 250 ppm off in E3; a delay outside 0–300 ms
+   flags a missing or wrong file, or a file clock different from E3.
+3. **Frame k:** `t_pc = t_start + s · F_k`, with `F_k` from the MP4 timestamps.
+4. **Check against the LED** (optional): a light that changes, seen both in the 4K
+   files and in `drone_logger`'s live MKV, gives the map's error per 10 s window;
+   over at least a minute of LED it also refines `t_start` and `s`. Recordings longer
+   than about 10 min, or captures where the 4K files are used, should include it:
+   E3 is the only measurement of `s` so far.
+5. **Stage 1** refines the result with the LED edges.
+
+`analysis/drone_filetime.py` does steps 1–4. The `.SRT` date and time would be a
+further check, but no `.SRT` file has been seen (V13).
 
 Requirement for both paths before Stage 1: an error below ±0.5 s, Stage 1's
 matching window. The target is < 0.2 s.
@@ -585,15 +606,15 @@ drone detections.
 | V2 | Annex B or AVCC? One callback = one access unit? Answered: Annex B; yes | E1 (F2) |
 | V3 | Reference of `presentationTimeMs`. Answered: UTC epoch ms, monotonic, tracks arrival; not a fixed-rate encoder clock. RTP timestamp = `pts_ms` × 90 | E2 (F2) |
 | V4 | SPS/PPS before every IDR? Answered: yes | E1 (F2) |
-| V5 | Live stream keeps its resolution and 30 fps while recording 4K/60 H.265? (1440×1080 measured in F2, camera mode not set; checked again in video mode) | F5, E3 |
+| V5 | Live stream keeps its resolution and 30 fps while recording 4K/60 H.265? (1440×1080 measured in F2, camera mode not set; checked again in video mode). Answered: yes, 1920×1080 in video mode, unchanged while recording; 29.85 fps measured over 12 min in E3 (phone and PC clocks agree) | F5, E3 |
 | V7 | Real update rate of the attitude and gimbal keys (on the bench most keys only change rarely: needs a flight). Partly answered: in a steady hover about 5 Hz (aircraft attitude) and 6 Hz (gimbal attitude); subscriptions report changes only | `key_rates` |
 | V10 | Codec actually delivered on the live stream. Answered: H.264 High, level 4.0 | E1 (F2) |
 | V11 | Camera index value for the Mini 3 Pro. Answered: `LEFT_OR_MAIN` | F1 log |
-| V12 | `KeyVideoCodecFormat` sets the recording codec | F5, read back + file check |
-| V13 | Subtitles accepted by the Mini 3 Pro, and their time resolution | F5 |
+| V12 | `KeyVideoCodecFormat` sets the recording codec. Answered: no, the Mini 3 Pro answers `REQUEST_HANDLER_NOT_FOUND`; the codec is the one stored on the drone by DJI Fly (H.265 set once there) | F5, read back + file check |
+| V13 | Subtitles accepted by the Mini 3 Pro, and their time resolution. Partly answered: `KeyCameraVideoCaptionEnabled` is accepted (`KeySubtitlesSettable` does not answer), but no `.SRT` file has been seen; DJI Fly's QuickTransfer copies only the MP4 | F5 |
 | V14 | Content of the SEI entries (any capture timestamp?). Partly answered: side data only, type 240, 25 bytes per frame; format undocumented, no field identified as a capture timestamp | E1 (F2) |
-| V16 | `KeyFrequencyBand` can be set to 5.8 GHz on the Mini 3 Pro in Brazil | F5 |
-| V17 | Latency from `record_started` to the first frame of the 4K file | E3 |
+| V16 | `KeyFrequencyBand` can be set to 5.8 GHz on the Mini 3 Pro in Brazil. Answered: yes (range `BAND_2_DOT_4G`, `BAND_5_DOT_8G`, `BAND_MULTI`), held for a whole flight | F5 |
+| V17 | Latency from `record_started` to the first frame of the 4K file. Answered: +122 ms in the live frames' time base (LED over the whole 10 min recording, 7 ms residual). The file timeline also runs 2717 ppm slow against the PC clock (10.3) | E3 |
 | V18 | V4L2 buffer timestamp passes through v4l2loopback to SSL-Vision's `t_capture_camera`. Answered: yes; it is the injection pipeline's running time and identifies the injected frame (9.1) | E10 (F4) |
 | V19 | SSL-Vision's V4L module accepts YUYV at the live resolution from v4l2loopback (it opens `/dev/video<cam idx>`, verified in the source). Answered: yes, at 1440×1080, with v4l2loopback `max_buffers=4` | F3 bench |
 | V20 | SSL-Vision builds on Ubuntu 24.04 (its install script supports 20.04–24.04; Qt5 packages must exist). Built in `~/PUC/ssl-vision` (`bin/vision` exists); it runs on the same PC as the loggers. Confirmed | Environment setup, before F3 |
