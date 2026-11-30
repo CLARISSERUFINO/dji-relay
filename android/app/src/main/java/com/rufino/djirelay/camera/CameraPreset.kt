@@ -29,12 +29,24 @@ data class CameraPreset(
 }
 
 enum class PresetName(val label: String, val default: CameraPreset) {
+    // Full sun (open field): f/1.7 is fixed and there is no ND filter, so ISO 100 at the
+    // fastest shutter of the Mini 3 Pro (1/8000) is still about half a stop bright.
     OUTDOOR(
-        "Outdoor",
+        "Sun",
+        CameraPreset(
+            iso = CameraISO.ISO_100,
+            shutter = CameraShutterSpeed.SHUTTER_SPEED1_8000,
+            wbKelvin = 5500,
+            antiFlicker = CameraAntiFlicker.ANTI_FLICKER_OFF,
+        ),
+    ),
+    // Shade (under trees) or overcast sky: about 4 stops less light than full sun.
+    SHADE(
+        "Shade",
         CameraPreset(
             iso = CameraISO.ISO_100,
             shutter = CameraShutterSpeed.SHUTTER_SPEED1_1000,
-            wbKelvin = 5500,
+            wbKelvin = 6500,
             antiFlicker = CameraAntiFlicker.ANTI_FLICKER_OFF,
         ),
     ),
