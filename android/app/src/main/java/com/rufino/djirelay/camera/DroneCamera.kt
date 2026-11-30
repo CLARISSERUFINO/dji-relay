@@ -1,6 +1,7 @@
 package com.rufino.djirelay.camera
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.rufino.djirelay.net.MessageBus
 import com.rufino.djirelay.sdk.SdkController
@@ -65,6 +66,12 @@ object DroneCamera {
     private const val CONNECT_DELAY_MS = 3_000L
     private const val SNAPSHOT_PERIOD_MS = 30_000L
     private const val RETRY_DELAY_MS = 1_000L
+    // A band change takes a few seconds: KeyFrequencyBand reports the new band right after
+    // the set, then BAND_MULTI for a moment, then the new band again (F5b bench). The step
+    // waits until the new band has been reported for BAND_STABLE_MS without a break.
+    private const val BAND_STABLE_MS = 3_000L
+    private const val BAND_SETTLE_MS = 15_000L
+    private const val BAND_POLL_MS = 250L
     /** After a connection the camera keys answer REQUEST_HANDLER_NOT_FOUND for a few seconds (F5). */
     private const val CAMERA_READY_TIMEOUT_MS = 20_000L
 
@@ -190,11 +197,15 @@ object DroneCamera {
 
         step(1, "radio band") {
             val range = get(AirLinkKey.KeyFrequencyBandRange)
-            val result = if (FrequencyBand.BAND_5_DOT_8G in range) {
-                ensure(AirLinkKey.KeyFrequencyBand, FrequencyBand.BAND_5_DOT_8G)
-                "BAND_5_DOT_8G"
-            } else {
+            val before = runCatching { get(AirLinkKey.KeyFrequencyBand) }.getOrNull()
+            val result = if (FrequencyBand.BAND_5_DOT_8G !in range) {
                 "not offered, unchanged"
+            } else if (before == FrequencyBand.BAND_5_DOT_8G) {
+                "BAND_5_DOT_8G (already set)"
+            } else {
+                ensure(AirLinkKey.KeyFrequencyBand, FrequencyBand.BAND_5_DOT_8G)
+                waitBand(FrequencyBand.BAND_5_DOT_8G)
+                "BAND_5_DOT_8G"
             }
             MessageBus.event("airlink_band") { o ->
                 o.put("range", JSONArray(range.map { it.name }))
@@ -531,6 +542,30 @@ object DroneCamera {
         val now = runCatching { get(info) }.getOrNull()
         if (now == value) return "$text (already set)"
         throw setError
+    }
+
+    /**
+     * Polls KeyFrequencyBand until it has reported [band] for [BAND_STABLE_MS] without a
+     * break; fails after [BAND_SETTLE_MS].
+     */
+    private suspend fun waitBand(band: FrequencyBand) {
+        val deadline = SystemClock.elapsedRealtime() + BAND_SETTLE_MS
+        var now: FrequencyBand? = null
+        var stableSince: Long? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            now = runCatching { get(AirLinkKey.KeyFrequencyBand) }.getOrNull()
+            val t = SystemClock.elapsedRealtime()
+            if (now == band) {
+                if (stableSince == null) stableSince = t
+                if (t - stableSince >= BAND_STABLE_MS) return
+            } else {
+                stableSince = null
+            }
+            delay(BAND_POLL_MS)
+        }
+        throw IllegalStateException(
+            "band set, but not stable after ${BAND_SETTLE_MS / 1000} s (last reported ${now?.name ?: "unknown"})"
+        )
     }
 
     private fun <T> listen(info: DJIKeyInfo<T>, onValue: (T?) -> Unit) {

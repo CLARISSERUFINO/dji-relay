@@ -135,7 +135,7 @@ same `telemetry`, `event` and `key_rates` messages to its `messages.jsonl`.
 | `mime_changed` | `from`, `to` |
 | `camera_config_applied` | `reason` (`aircraft connected`, `button`), `preset` (`OUTDOOR`, `INDOOR`), `config` (read-back, below), `steps`: one `{step, title, ok, unsupported, value, error}` per step of spec 7.9 (`unsupported`: the aircraft does not handle the key, `REQUEST_HANDLER_NOT_FOUND`). Sent again with `resent: true` when live streaming starts, since the preset is usually applied before |
 | `camera_config_snapshot` | `reason` (`periodic`, every 30 s while the aircraft is connected), `preset`, `config` |
-| `airlink_band` | `range` (offered `FrequencyBand` names), `result` (`BAND_5_DOT_8G` or `not offered, unchanged`) |
+| `airlink_band` | `range` (offered `FrequencyBand` names), `result` (`BAND_5_DOT_8G` after a change, which waits until the aircraft has reported it for 3 s; `BAND_5_DOT_8G (already set)`; or `not offered, unchanged`) |
 | `camera_mode_changed` | `from`, `to` (`CameraMode` names), `lock` (bool), `action` (`restore`: the app sets `VIDEO_NORMAL` again; `none`) |
 | `record_start_requested` | — (the user pressed "Start drone recording") |
 | `record_started` | — (`KeyIsRecording` turned true) |
