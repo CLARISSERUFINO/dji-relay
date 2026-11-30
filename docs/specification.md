@@ -1,6 +1,6 @@
 # Specification: DJI Mini 3 Pro video and telemetry relay to the PC
 
-Revision 4.8. It replaces the original Portuguese specification.
+Revision 4.9. It replaces the original Portuguese specification.
 
 - Revision 2 recorded the F0 decisions.
 - Revision 3 integrated the existing capture and analysis system, [`ssl-aggregator`](https://github.com/LimaBR/ssl-aggregator).
@@ -13,6 +13,7 @@ Revision 4.8. It replaces the original Portuguese specification.
 - Revision 4.6: F4a results. The 26 telemetry keys are verified with `javap` (7.7); telemetry snapshot with `KeyManager.getValue` on aircraft connection and at the start of live streaming and phone recording (7.7); the message format on UDP 5601 is fixed in `docs/protocol.md`; accepted values in `DRONE_EXPECT_*` (8.5); CSV files optional (8.6); `BatchWriter` drops rows after about 1.5 s without a database (8.2, open for F6).
 - Revision 4.7: F4b and F4c results. V18 answered: `t_capture_camera` reaches SSL-Vision through v4l2loopback and identifies the injected frame (9.1, V18). 10.2 decided: step 2 = phone callback time through the beacon fit; step 3 kept, matching by `t_capture_camera`; done in the analysis (10.2, E10). The live resolution follows the camera mode, and SSL-Vision's capture size must match it (9.1); the app locks the camera mode in F5 (7.9). The frame join key also needs `rx_wall` (8.4). Battery display and extended telemetry keys added to F4 (15).
 - Revision 4.8: F5 and E3 results. The aircraft splits a recording into files of about 3.76 GB with no frame lost between them, and the file timeline runs about 2700 ppm slow against the PC clock: 10.3 maps file time with the rate measured in E3, not the container's frame rate, from `t_start` = `record_started` + V17; the `media_file` events are a check (9.2, 10.3, V17). V5, V12, V13 and V16 answered (13). `drone_logger` checks the camera settings, including the preset name, and warns when none are reported (8.5).
+- Revision 4.9: F6 results. Foreground session service, network outage events and held messages, a Wi-Fi network is used only if the PC is on it (7.6); `drone_logger` keeps rows through a database outage (8.2) and checks the PC's NTP state (8.5, 11.4); the phone clock fit is refined locally (10.2); captures are made with NTP off (11.4).
 
 API names marked *verified* were checked against DJI SampleCode-V5 and the
 signatures in `dji-sdk-v5-aircraft-provided:5.20.1` (Appendix A), or against the
@@ -248,7 +249,7 @@ No I/O and no large allocations in the callback. **Always copy**: the sample han
 - Unicast to the PC's IP, which is entered in the app and persisted.
 - Request the Wi-Fi network (`TRANSPORT_WIFI`) and **bind each socket** with `Network.bindSocket`. Never use `bindProcessToNetwork`.
 - Video socket: `setTrafficClass(0x88)` (DSCP AF41). `WifiLock` `WIFI_MODE_FULL_LOW_LATENCY`, held while live streaming (from F3).
-- (F6) Foreground service of type **`connectedDevice`** (permission `FOREGROUND_SERVICE_CONNECTED_DEVICE`), a `PARTIAL_WAKE_LOCK`, and `FLAG_KEEP_SCREEN_ON` for the whole session.
+- Foreground service of type **`connectedDevice`** (permission `FOREGROUND_SERVICE_CONNECTED_DEVICE`), a `PARTIAL_WAKE_LOCK`, and `FLAG_KEEP_SCREEN_ON` for the whole session. The session is on while live streaming, the phone recording or the drone recording is on; the service's notification shows its state. The Wi-Fi network is used only when the PC's address is in its subnet (otherwise the phone may have joined another known network, where packets would be lost unnoticed). Network outages and aircraft or remote controller disconnections are sent as events (`network_lost`, `network_restored`, `aircraft_connection`, `rc_connection`); messages wait on the phone during an outage.
 - High-priority sender thread. No allocation per packet.
 
 ### 7.7 Messages on UDP :5601
@@ -386,7 +387,7 @@ Changes to `ssl-aggregator` (made in the phases listed, not now):
 - `common::load_dotenv()` first, then `env_str` / `env_int` with defaults.
 - `common::now_rx()` right after each receive → `rx_wall` + `rx_monotonic` in every row. Video packets and clock beacons also store the kernel receive time (`SO_TIMESTAMPNS`, `CLOCK_REALTIME`, ns).
 - `capture_session` = the logger's start time, stamped on every row.
-- `BlockingQueue` + `BatchWriter` (one per table); no `ON CONFLICT` and no silent drops. (F4a: the existing `BatchWriter` drops a batch after 3 failed attempts, about 1.5 s without a database, with a message on stderr. NFR4 asks for tolerance of a temporarily unavailable database: to be addressed with E6 in F6.)
+- `BlockingQueue` + a batch writer (one per table); no `ON CONFLICT` and no silent drops. libcommon's `BatchWriter` drops a batch after 3 failed attempts (about 1.5 s without a database); `drone_logger` uses its own `DbWriter` instead (NFR4): while the database is down the rows stay in memory and the write is retried (0.5 s doubling to 10 s); beyond `DRONE_DB_MAX_PENDING` rows per table (default 100 000), and at exit with the database still down, they go to `<session folder>/db_spill/<table>.sql`, loaded later with `psql -f`. The other loggers keep `BatchWriter`.
 - A health line to stderr once per second: frames/s, Mb/s, lost packets and frames, injected frames/s, latest offset estimate, recording state, mismatch count.
 - Clean exit via the shutdown handler, then `std::quick_exit` (the libpqxx 7.10 issue).
 
@@ -440,6 +441,7 @@ Each key holds one accepted value or a comma-separated list (e.g.
 | `w`, `h`, `fps`, `mime` | `DRONE_EXPECT_WIDTH`, `_HEIGHT`, `_FPS`, `_MIME` | `frame` |
 | `preset` | `DRONE_EXPECT_PRESET` | `camera_config_*`: the app preset's name (`OUTDOOR`, `SHADE`, `INDOOR`); an edited preset keeps its name |
 | `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`, `exposure_mode`, `wb_mode`, `color`, `focus_mode`, `subtitles` | `DRONE_EXPECT_BAND`, `_CAMERA_MODE`, `_RESOLUTION`, `_FRAME_RATE`, `_FILE_FORMAT`, `_EXPOSURE_MODE`, `_WB_MODE`, `_COLOR`, `_FOCUS_MODE`, `_SUBTITLES` | `config` of `camera_config_*`; `camera_mode` also from `camera_mode_changed.to` |
+| `pc_ntp` | `DRONE_EXPECT_PC_NTP` (default `no`) | `timedatectl show -p NTP` on the PC, at start and every 60 s (11.4) |
 | `camera_config` | any camera key set | Fails when no camera settings arrive within 45 s of a stream start, or none for 90 s (the app sends a snapshot every 30 s); passes when they arrive again |
 
 The video codec cannot be read from the aircraft (V12) and is checked on the 4K file.
@@ -513,7 +515,7 @@ family as `rx_wall`), so that Stage 1 can match the LED edges against
 
 Done offline by `ssl-aggregator/analysis/drone_timecorr.py` (logic in `drone_time.py`), per vision session and drone `camera_id`. It writes `t_capture` and `t_capture_est` per `frame_number`.
 
-1. **Phone clock → PC clock:** per phone session, a robust line (offset + drift) through the lower envelope of `d = rx_kernel_ns − t_ph_ns` from `drone.clock_beacon` (minimum per 10 s window). E7: residual below 2 ms over 62 min; drift 1.6–2.5 ppm.
+1. **Phone clock → PC clock:** per phone session, a robust line (offset + drift) through the lower envelope of `d = rx_kernel_ns − t_ph_ns` from `drone.clock_beacon` (minimum per 10 s window), refined by a robust local line over 60 s around each envelope point. E7: residual of the line below 2 ms over 62 min; drift 1.6–2.5 ppm. The local fit is needed when the PC's clock is not linear, as while NTP is still converging after a boot (F6: ±25 ms from the line over 30 min); its leave-one-out residual was p95 0.7 ms there and 0.6 ms on E7. Between beacons (a network outage) the correction is interpolated.
 2. **Estimated capture time of each live frame (decided in F4):** the phone callback time `t_rx_ns` of the frame (`drone.phone_frame`), mapped through step 1. E2 (F2) showed that `pts_ms` is UTC epoch milliseconds that moves with the arrival times (correlation 0.91, sd of `t_rx − pts` about 4 ms), not a fixed-rate encoder clock, and that neither `pts_ms` nor the arrival times fit a regular 30 fps grid; the two options considered before E2 (map `pts_ms` through the lower envelope of `(arrival − pts)`, or fit a regular 30 fps grid) therefore do not apply. `t_rx_ns` removes the Wi-Fi and PC-side jitter; the camera → phone part remains. Whether `pts_ms` does better is checked against the LED edges in E8.
 
    The constant part of the latency (camera → phone link, minimal one-way delay) remains, and Stage 1 absorbs it.
@@ -595,6 +597,21 @@ detection limits that depend on the drone's height are listed in `docs/results/f
 
 ---
 
+### 11.4 PC clock during a capture
+
+Every PC-side time (`rx_wall`, the beacons' kernel time, SSL-Vision's `t_capture`) is
+the PC's `CLOCK_REALTIME`. While NTP adjusts it, above all in the first 30–60 min after
+the PC boots, it bends by tens of milliseconds against the phone's and the robot's
+clocks (F6: ±25 ms over 30 min). The drone path absorbs this with the local fit of 10.2
+step 1, but Stage 1's linear robot ↔ camera fit does not. Captures are therefore made
+with NTP off:
+
+- before: `sudo timedatectl set-ntp false`;
+- after: `sudo timedatectl set-ntp true`.
+
+The absolute time then drifts slowly (crystal error, fractions of a second per day),
+which no alignment depends on. `drone_logger` checks it (`pc_ntp`, 8.5).
+
 ## 12. Latency budget and measurement
 
 | Stage | Estimate |
@@ -645,7 +662,7 @@ drone detections.
 - **E4 Latency:** glass-to-glass. *Accept:* < 300 ms (p95) to the display.
 - **E5 Network:** 30 min with `robot_logger` and SSL-Vision running. *Accept:* no latency growth; robot loss at baseline (NFR6).
 - **E6 Robustness:** kill `drone_logger`, stop PostgreSQL, power off the AP, power-cycle the drone. *Accept:* the app resumes on its own, segments are marked, no database rows are lost, and SSL-Vision resumes detecting without being restarted.
-- **E7 Clock:** residual of the beacon fit (lower envelope) < 2 ms over 30 min.
+- **E7 Clock:** residual of the beacon fit (lower envelope) < 2 ms over 30 min (after the local fit of 10.2 step 1).
 - **E8 Field:** flight at the chosen height over the track, with the robot and the static reference patterns. *Accept:* every table and file in sections 8.4 and 8.6 complete; robot loss at baseline; the time maps of section 10 within ±0.5 s; Stage 1 converges on the drone's LED edges (live; and replayed too, if F7 was done).
 - **E9 SSL-Vision on the drone:** at two or three heights, live through the virtual camera. Compare with the same flight's 4K file opened by hand in SSL-Vision's Video module, which needs no new code. *Accept:* documented detection rates of the robot and of the LED-as-ball, and the position noise of a static pattern. The height and the marker size are chosen from these results. **Decision point:** if live detection is not good enough at any practical height and marker size, phase F7 is done.
 - **E10 Injection timing (F4):** distribution of `t_capture − inject_wall` for the drone camera, and V18. *Accept:* the frame matching of 10.2 step 3 is unambiguous (spread well below 33 ms), or F4 decides that step 3 is not needed. `drone_logger` writes the injection times from F3 on (`injected_frames.csv`).

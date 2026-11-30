@@ -82,7 +82,11 @@ RFC 8285 one-byte form. 32 bytes in total, placed right after the 12-byte header
 ## Messages: JSON over UDP 5601
 
 One JSON object per datagram, UTF-8. Sent while "Live streaming" is on, from a socket
-bound to the Wi-Fi network like the video. The phone recording (spec 7.10) writes the
+bound to the Wi-Fi network like the video. While the network is away the messages wait on
+the phone (up to 16 384, about 2 min of telemetry) and are sent when it is back, starting
+1.5 s after the network returns (the PC's MAC address must be resolved first) and paced at
+about 5000 messages/s; clock
+beacons and `frame` messages are not held (the frames are not sent either). The phone recording (spec 7.10) writes the
 same `telemetry`, `event` and `key_rates` messages to its `messages.jsonl`.
 
 ### Common fields
@@ -131,6 +135,9 @@ same `telemetry`, `event` and `key_rates` messages to its `messages.jsonl`.
 | `session_start` | `ssrc`, `rtp_timestamp_mode` (`pts_ms*90`), `payload_max`, `codec`, `w`, `h`, `fps`, `app_version`, `msdk_version`, `video_port`, `message_port` |
 | `session_stop` | `frames_sent`, `drops`, `messages_sent`, `messages_dropped`, `beacons_sent` |
 | `reconnect` | `segment` (the drone stream was attached again) |
+| `network_lost` | `reason`: `lost` (the phone lost the Wi-Fi network) or `pc not on this network` (the phone joined a Wi-Fi network whose subnet does not contain the PC's address; nothing is sent there). Sent when a usable network is back, with the messages held meanwhile; `t_ph_ns` = time of the loss |
+| `network_restored` | `down_ms`, `frames_not_sent` (drone frames received during the outage and not sent) |
+| `aircraft_connection`, `rc_connection` | `connected` (bool): the aircraft or the remote controller connected or disconnected |
 | `drop` | `count`, `consumer` (`live`): frames dropped by the live queue |
 | `mime_changed` | `from`, `to` |
 | `camera_config_applied` | `reason` (`aircraft connected`, `button`), `preset` (`OUTDOOR`, `SHADE`, `INDOOR`), `config` (read-back, below), `steps`: one `{step, title, ok, unsupported, value, error}` per step of spec 7.9 (`unsupported`: the aircraft does not handle the key, `REQUEST_HANDLER_NOT_FOUND`). Sent again with `resent: true` when live streaming starts, since the preset is usually applied before |
