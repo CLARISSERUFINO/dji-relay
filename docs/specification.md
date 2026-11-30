@@ -12,7 +12,7 @@ Revision 4.8. It replaces the original Portuguese specification.
 - Revision 4.5: F3 results. E10 moves to F4, and 10.2 step 3 becomes a decision of F4. The low-latency Wi-Fi lock is held from F3. Stream-listener watchdog after a drone reconnection (7.3). `drone_logger` video path as built: two pipelines, CSV output until F4, `video_live_NN.mkv`, caps for v4l2sink (8.3, 8.6, 9.1). v4l2loopback needs `max_buffers=4` for SSL-Vision (9.1).
 - Revision 4.6: F4a results. The 26 telemetry keys are verified with `javap` (7.7); telemetry snapshot with `KeyManager.getValue` on aircraft connection and at the start of live streaming and phone recording (7.7); the message format on UDP 5601 is fixed in `docs/protocol.md`; accepted values in `DRONE_EXPECT_*` (8.5); CSV files optional (8.6); `BatchWriter` drops rows after about 1.5 s without a database (8.2, open for F6).
 - Revision 4.7: F4b and F4c results. V18 answered: `t_capture_camera` reaches SSL-Vision through v4l2loopback and identifies the injected frame (9.1, V18). 10.2 decided: step 2 = phone callback time through the beacon fit; step 3 kept, matching by `t_capture_camera`; done in the analysis (10.2, E10). The live resolution follows the camera mode, and SSL-Vision's capture size must match it (9.1); the app locks the camera mode in F5 (7.9). The frame join key also needs `rx_wall` (8.4). Battery display and extended telemetry keys added to F4 (15).
-- Revision 4.8: F5 and E3 results. The aircraft splits a recording into files of about 3.76 GB with no frame lost between them, and the file timeline runs about 2700 ppm slow against the PC clock: 10.3 maps file time with the rate measured in E3, not the container's frame rate, from `t_start` = `record_started` + V17; the `media_file` events are a check (9.2, 10.3, V17). V5, V12, V13 and V16 answered (13).
+- Revision 4.8: F5 and E3 results. The aircraft splits a recording into files of about 3.76 GB with no frame lost between them, and the file timeline runs about 2700 ppm slow against the PC clock: 10.3 maps file time with the rate measured in E3, not the container's frame rate, from `t_start` = `record_started` + V17; the `media_file` events are a check (9.2, 10.3, V17). V5, V12, V13 and V16 answered (13). `drone_logger` checks the camera settings, including the preset name, and warns when none are reported (8.5).
 
 API names marked *verified* were checked against DJI SampleCode-V5 and the
 signatures in `dji-sdk-v5-aircraft-provided:5.20.1` (Appendix A), or against the
@@ -427,9 +427,23 @@ alone can repeat. A unique key (`ssrc` in `phone_frame`, or `phone_session` in
 
 ### 8.5 Configuration check
 
-The live `w/h/fps/mime` and `camera_config_applied` / `camera_config_snapshot` are
+The live stream's `w/h/fps/mime` (from the `frame` messages) and the camera settings
+(from `camera_config_applied`, `camera_config_snapshot` and `camera_mode_changed`) are
 compared with the `DRONE_EXPECT_*` keys. Mismatches are printed prominently and
-stored in `drone.config_check`. Accepting 59.94 or 60 fps is a profile option: each `DRONE_EXPECT_*` key holds one accepted value or a comma-separated list (e.g. `DRONE_EXPECT_FPS=59,60`); an unset key is not checked. In F4 the live `w/h/fps/mime` are checked; the camera settings are added in F5. A row is written each time a reported value changes.
+stored in `drone.config_check`; a row is written each time a reported value changes.
+Each key holds one accepted value or a comma-separated list (e.g.
+`DRONE_EXPECT_FPS=59,60`); an unset key is not checked.
+
+| Field | Key | Source |
+|---|---|---|
+| `w`, `h`, `fps`, `mime` | `DRONE_EXPECT_WIDTH`, `_HEIGHT`, `_FPS`, `_MIME` | `frame` |
+| `preset` | `DRONE_EXPECT_PRESET` | `camera_config_*`: the app preset's name (`OUTDOOR`, `INDOOR`); an edited preset keeps its name |
+| `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`, `exposure_mode`, `wb_mode`, `color`, `subtitles` | `DRONE_EXPECT_BAND`, `_CAMERA_MODE`, `_RESOLUTION`, `_FRAME_RATE`, `_FILE_FORMAT`, `_EXPOSURE_MODE`, `_WB_MODE`, `_COLOR`, `_SUBTITLES` | `config` of `camera_config_*`; `camera_mode` also from `camera_mode_changed.to` |
+| `camera_config` | any camera key set | Fails when no camera settings arrive within 45 s of a stream start, or none for 90 s (the app sends a snapshot every 30 s); passes when they arrive again |
+
+The video codec cannot be read from the aircraft (V12) and is checked on the 4K file.
+The health line shows `mismatches` and `cam_cfg_age` (seconds since the last camera
+settings).
 
 ### 8.6 Files per session
 
