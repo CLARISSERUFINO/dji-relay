@@ -18,7 +18,10 @@ data class CameraPreset(
     /** Manual white balance in kelvin; sent as kelvin / 100 (DJI: value * 100 = K). */
     val wbKelvin: Int,
     val color: CameraColor = CameraColor.NONE,
+    /** AF (default) or MANUAL; with MANUAL the lens is held at [focusRing]. */
     val focus: CameraFocusMode = CameraFocusMode.AF,
+    /** Manual focus position (KeyCameraFocusRingValue, no documented unit); null = none locked yet. */
+    val focusRing: Int? = null,
     val antiFlicker: CameraAntiFlicker,
 ) {
     companion object {
@@ -83,6 +86,7 @@ class CameraPresetStore(context: Context) {
             wbKelvin = prefs.getInt(p + "wb_kelvin", d.wbKelvin),
             color = enumOr(prefs.getString(p + "color", null), d.color),
             focus = enumOr(prefs.getString(p + "focus", null), d.focus),
+            focusRing = prefs.getInt(p + "focus_ring", -1).takeIf { it >= 0 },
             antiFlicker = enumOr(prefs.getString(p + "anti_flicker", null), d.antiFlicker),
         )
     }
@@ -95,6 +99,7 @@ class CameraPresetStore(context: Context) {
             .putInt(p + "wb_kelvin", preset.wbKelvin)
             .putString(p + "color", preset.color.name)
             .putString(p + "focus", preset.focus.name)
+            .putInt(p + "focus_ring", preset.focusRing ?: -1)
             .putString(p + "anti_flicker", preset.antiFlicker.name)
             .apply()
     }

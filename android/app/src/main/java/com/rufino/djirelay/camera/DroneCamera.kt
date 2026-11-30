@@ -15,6 +15,7 @@ import dji.sdk.keyvalue.key.GimbalKey
 import dji.sdk.keyvalue.key.KeyTools
 import dji.sdk.keyvalue.value.airlink.FrequencyBand
 import dji.sdk.keyvalue.value.camera.CameraExposureMode
+import dji.sdk.keyvalue.value.camera.CameraFocusMode
 import dji.sdk.keyvalue.value.camera.CameraMode
 import dji.sdk.keyvalue.value.camera.CameraStorageInfos
 import dji.sdk.keyvalue.value.camera.CameraWhiteBalanceInfo
@@ -84,6 +85,7 @@ object DroneCamera {
     private lateinit var store: CameraPresetStore
     private lateinit var scope: CoroutineScope
     private var applyJob: Job? = null
+    private var focusJob: Job? = null
     @Volatile private var started = false
 
     /** True from the user's stop request until KeyIsRecording turns false. */
@@ -142,6 +144,47 @@ object DroneCamera {
         val p = edit(s.preset)
         store.save(s.presetName, p)
         _state.update { it.copy(preset = p) }
+    }
+
+    // ------------------------------------------------------------------ focus (UI)
+    // Focus acts on the drone at once (the effect is judged on the live image) and is
+    // saved in the selected preset, which applies it again (step 10). Not while recording
+    // or applying, like the preset itself.
+
+    /** Manual focus held where the lens is now (typically where AF left it). */
+    fun lockFocusHere() = focusAction("focus locked") {
+        val ring = get(CameraKey.KeyCameraFocusRingValue)
+        set(CameraKey.KeyCameraFocusMode, CameraFocusMode.MANUAL)
+        set(CameraKey.KeyCameraFocusRingValue, ring)
+        editPreset { it.copy(focus = CameraFocusMode.MANUAL, focusRing = ring) }
+    }
+
+    /** Manual focus moved to [ring] (clamped to the aircraft's limits). */
+    fun setFocusRing(ring: Int) = focusAction("focus moved") {
+        val s = _state.value
+        val v = ring.coerceIn(s.focusRingMin ?: ring, s.focusRingMax ?: ring)
+        set(CameraKey.KeyCameraFocusRingValue, v)
+        editPreset { it.copy(focus = CameraFocusMode.MANUAL, focusRing = v) }
+    }
+
+    /** Back to autofocus (the manual position stays saved for the next lock). */
+    fun setFocusAuto() = focusAction("focus auto") {
+        set(CameraKey.KeyCameraFocusMode, CameraFocusMode.AF)
+        editPreset { it.copy(focus = CameraFocusMode.AF) }
+    }
+
+    private fun focusAction(reason: String, block: suspend () -> Unit) {
+        val s = _state.value
+        if (!s.connected || s.recording || applyJob?.isActive == true || focusJob?.isActive == true) return
+        focusJob = scope.launch {
+            val r = runCatching { block() }
+            val error = r.exceptionOrNull()?.let { e ->
+                if ((e as? DjiCallException)?.code == UNSUPPORTED) "not supported by the aircraft" else e.message
+            }
+            if (error != null) Log.w(TAG, "camera: $reason failed: $error") else Log.i(TAG, "camera: $reason")
+            _state.update { it.copy(focusError = error) }
+            sendConfig("camera_config_snapshot", readBack(), null, reason)
+        }
     }
 
     fun setModeLock(on: Boolean) {
@@ -239,11 +282,20 @@ object DroneCamera {
         step(5, "file format") { ensure(CameraKey.KeyVideoFileFormat, VideoFileFormat.MP4) }
         step(6, "exposure mode") { ensure(CameraKey.KeyExposureMode, CameraExposureMode.MANUAL) }
         step(7, "ISO and shutter") {
-            val isoRange = get(CameraKey.KeyISORange)
-            require(p.iso in isoRange) { "${p.iso} not in ${isoRange.joinToString { it.name }}" }
-            val shutterRange = get(CameraKey.KeyShutterSpeedRange)
-            require(p.shutter in shutterRange) { "${p.shutter} not in the shutter range" }
-            "${ensure(CameraKey.KeyISO, p.iso)} ${ensure(CameraKey.KeyShutterSpeed, p.shutter)}"
+            // Each is set on its own: a value the aircraft refuses does not hold back the other.
+            val iso = runCatching {
+                val range = runCatching { get(CameraKey.KeyISORange) }.getOrNull()
+                require(range == null || p.iso in range) { "${p.iso} not accepted (${rangeText(range)})" }
+                ensure(CameraKey.KeyISO, p.iso)
+            }
+            val shutter = runCatching {
+                val range = runCatching { get(CameraKey.KeyShutterSpeedRange) }.getOrNull()
+                require(range == null || p.shutter in range) { "${p.shutter} not accepted (${rangeText(range)})" }
+                ensure(CameraKey.KeyShutterSpeed, p.shutter)
+            }
+            val text = listOf(iso, shutter).joinToString(" ") { r -> r.getOrElse { it.message ?: "failed" } }
+            if (iso.isFailure || shutter.isFailure) throw IllegalStateException(text)
+            text
         }
         step(8, "white balance") {
             val text = "MANUAL ${p.wbKelvin} K"
@@ -261,7 +313,15 @@ object DroneCamera {
             ensure(CameraKey.KeyCameraColor, p.color)
         }
         step(10, "focus and anti-flicker") {
-            "${ensure(CameraKey.KeyCameraFocusMode, p.focus)} ${ensure(CameraKey.KeyAntiFlicker, p.antiFlicker)}"
+            // Anti-flicker first, so that a focus mode the aircraft refuses does not leave it unset.
+            val flicker = ensure(CameraKey.KeyAntiFlicker, p.antiFlicker)
+            val focus = ensure(CameraKey.KeyCameraFocusMode, p.focus)
+            val ring = if (p.focus == CameraFocusMode.MANUAL && p.focusRing != null) {
+                " at ${ensure(CameraKey.KeyCameraFocusRingValue, p.focusRing)}"
+            } else {
+                ""
+            }
+            "$focus$ring $flicker"
         }
         step(11, "subtitles") {
             // The Mini 3 Pro does not answer KeySubtitlesSettable but does answer
@@ -288,6 +348,7 @@ object DroneCamera {
             append(" (${name.label})")
         }
         Log.i(TAG, "camera: preset $name applied: $summary")
+        readRanges()  // the ranges depend on the camera state just set
         _state.update { it.copy(applying = false, step = null, lastApply = summary, lastSteps = steps) }
         TelemetryCollector.snapshot("camera preset applied")
     }
@@ -312,6 +373,7 @@ object DroneCamera {
         }
         field("color") { get(CameraKey.KeyCameraColor).name }
         field("focus_mode") { get(CameraKey.KeyCameraFocusMode).name }
+        field("focus_ring") { get(CameraKey.KeyCameraFocusRingValue) }
         field("anti_flicker") { get(CameraKey.KeyAntiFlicker).name }
         field("subtitles_settable") { get(CameraKey.KeySubtitlesSettable) }
         field("subtitles") { get(CameraKey.KeyCameraVideoCaptionEnabled) }
@@ -361,10 +423,21 @@ object DroneCamera {
         Log.w(TAG, "camera: not answering after $CAMERA_READY_TIMEOUT_MS ms; applying anyway")
     }
 
-    /** Ranges for the preset editor (ISO, shutter), read when the aircraft connects. */
+    /**
+     * Ranges for the preset editor (ISO, shutter, focus position), read when the aircraft
+     * connects and after every apply. A read can fail right after a connection; the
+     * editor then offers nothing rather than values the aircraft may refuse.
+     */
     private suspend fun readRanges() {
-        runCatching { get(CameraKey.KeyISORange) }.onSuccess { r -> _state.update { it.copy(isoRange = r) } }
-        runCatching { get(CameraKey.KeyShutterSpeedRange) }.onSuccess { r -> _state.update { it.copy(shutterRange = r) } }
+        runCatching { get(CameraKey.KeyISORange) }
+            .onSuccess { r -> _state.update { it.copy(isoRange = r) }; Log.i(TAG, "camera: ISO range ${rangeText(r)}") }
+            .onFailure { Log.w(TAG, "camera: ISO range not read: ${it.message}") }
+        runCatching { get(CameraKey.KeyShutterSpeedRange) }
+            .onSuccess { r -> _state.update { it.copy(shutterRange = r) }; Log.i(TAG, "camera: shutter range ${rangeText(r)}") }
+            .onFailure { Log.w(TAG, "camera: shutter range not read: ${it.message}") }
+        runCatching { get(CameraKey.KeyCameraFocusRingMinValue) }.onSuccess { v -> _state.update { it.copy(focusRingMin = v) } }
+        runCatching { get(CameraKey.KeyCameraFocusRingMaxValue) }.onSuccess { v -> _state.update { it.copy(focusRingMax = v) } }
+        Log.i(TAG, "camera: focus position limits ${_state.value.focusRingMin} … ${_state.value.focusRingMax}")
     }
 
     // ------------------------------------------------------------------ listened keys
@@ -378,6 +451,8 @@ object DroneCamera {
             if (f != null) MessageBus.event("media_file") { o -> o.put("file", TelemetryCollector.toJsonValue(f)) }
         }
         listen(CameraKey.KeyCameraStorageInfos) { s -> _state.update { it.copy(storage = storageText(s)) } }
+        listen(CameraKey.KeyCameraFocusMode) { m -> _state.update { it.copy(focusModeNow = m?.name) } }
+        listen(CameraKey.KeyCameraFocusRingValue) { v -> _state.update { it.copy(focusRingNow = v) } }
     }
 
     private fun onCameraMode(mode: CameraMode?) {
@@ -568,6 +643,13 @@ object DroneCamera {
         )
     }
 
+    /** "ISO_100 … ISO_6400 (12 values)", for logs and step errors. */
+    private fun rangeText(range: List<Enum<*>>?): String = when {
+        range == null -> "range not read"
+        range.isEmpty() -> "empty range"
+        else -> "${range.first().name} … ${range.last().name} (${range.size} values)"
+    }
+
     private fun <T> listen(info: DJIKeyInfo<T>, onValue: (T?) -> Unit) {
         KeyManager.getInstance().listen(KeyTools.createKey(info), this, true) { _, newValue -> onValue(newValue) }
     }
@@ -616,4 +698,10 @@ data class CameraState(
     val gimbal: String? = null,
     val isoRange: List<dji.sdk.keyvalue.value.camera.CameraISO> = emptyList(),
     val shutterRange: List<dji.sdk.keyvalue.value.camera.CameraShutterSpeed> = emptyList(),
+    /** Focus as the aircraft reports it, and the limits of the manual position. */
+    val focusModeNow: String? = null,
+    val focusRingNow: Int? = null,
+    val focusRingMin: Int? = null,
+    val focusRingMax: Int? = null,
+    val focusError: String? = null,
 )

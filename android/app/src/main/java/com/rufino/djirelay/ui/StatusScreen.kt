@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +49,7 @@ import com.rufino.djirelay.sdk.SdkState
 import com.rufino.djirelay.storage.RecorderState
 import com.rufino.djirelay.stream.StreamStats
 import com.rufino.djirelay.telemetry.BatteryState
+import dji.sdk.keyvalue.value.camera.CameraFocusMode
 import dji.sdk.keyvalue.value.camera.CameraISO
 import dji.sdk.keyvalue.value.camera.CameraShutterSpeed
 import dji.sdk.keyvalue.value.common.ComponentIndexType
@@ -301,20 +306,25 @@ private fun CameraSection(c: CameraState) {
             ) { Text(name.label) }
         }
     }
-    val isoOptions = c.isoRange.filter { isoValue(it) != null }.ifEmpty { CameraISO.entries.filter { isoValue(it) != null } }
+    // Only the values the aircraft reports (they depend on the camera state). Until the
+    // ranges are read, the arrows are off; a preset value outside them shows in red.
+    val isoOptions = c.isoRange.filter { isoValue(it) != null }
     Stepper("ISO", c.preset.iso, isoOptions, { isoValue(it)?.toString() ?: it.name }, !c.applying) { v ->
         DroneCamera.editPreset { it.copy(iso = v) }
     }
     val shutterOptions = c.shutterRange.filter { shutterLabel(it) != null }
-        .ifEmpty { CameraShutterSpeed.entries.filter { shutterLabel(it) != null } }
     Stepper("Shutter", c.preset.shutter, shutterOptions, { shutterLabel(it) ?: it.name }, !c.applying) { v ->
         DroneCamera.editPreset { it.copy(shutter = v) }
+    }
+    if (isoOptions.isEmpty() || shutterOptions.isEmpty()) {
+        Item("ISO / shutter", "range not read yet (connect the aircraft)", Warn)
     }
     val wbOptions = (CameraPreset.WB_MIN_K..CameraPreset.WB_MAX_K step CameraPreset.WB_STEP_K).toList()
     Stepper("White balance", c.preset.wbKelvin, wbOptions, { "$it K" }, !c.applying) { v ->
         DroneCamera.editPreset { it.copy(wbKelvin = v) }
     }
-    Item("Colour / focus", "${c.preset.color.name} / ${c.preset.focus.name}")
+    Item("Colour", c.preset.color.name)
+    FocusControls(c)
     Item("Anti-flicker", c.preset.antiFlicker.name.removePrefix("ANTI_FLICKER_"))
     Button(
         onClick = { DroneCamera.apply("button") },
@@ -396,6 +406,71 @@ private fun <T> Stepper(label: String, value: T, options: List<T>, show: (T) -> 
             modifier = Modifier.width(36.dp).height(32.dp),
         ) { Text("›") }
     }
+}
+
+/**
+ * Focus of the selected preset: Auto (AF), or manual held at a lens position. "Lock here"
+ * keeps the lens where it is now (typically where AF left it); a typed position moves it; to
+ * refocus, go back to Auto, then lock again. These act on the drone at once and are saved
+ * in the preset.
+ */
+@Composable
+private fun FocusControls(c: CameraState) {
+    val manual = c.preset.focus == CameraFocusMode.MANUAL
+    val enabled = c.connected && !c.applying && !c.recording
+    val off = ButtonDefaults.buttonColors(containerColor = Color(0xFF37474F))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Focus", color = Neutral, fontSize = 13.sp, modifier = Modifier.weight(0.45f))
+        Button(
+            onClick = { DroneCamera.setFocusAuto() },
+            enabled = enabled && manual,
+            colors = if (manual) off else ButtonDefaults.buttonColors(),
+            modifier = Modifier.weight(0.25f).height(32.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        ) { Text("Auto", fontSize = 12.sp) }
+        Button(
+            onClick = { DroneCamera.lockFocusHere() },
+            enabled = enabled && !manual,
+            colors = if (manual) ButtonDefaults.buttonColors() else off,
+            modifier = Modifier.weight(0.3f).height(32.dp).padding(start = 6.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        ) { Text(if (manual) "Manual" else "Lock here", fontSize = 12.sp) }
+    }
+    val ring = c.preset.focusRing
+    if (manual && ring != null) {
+        // Typed position; the field returns to the value actually set (clamped to the limits).
+        var text by remember(ring) { mutableStateOf(ring.toString()) }
+        val typed = text.toIntOrNull()
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val submit = {
+            if (typed != null && typed != ring) DroneCamera.setFocusRing(typed)
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Manual position", color = Neutral, fontSize = 13.sp, modifier = Modifier.weight(0.45f))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { v -> text = v.filter(Char::isDigit).take(6) },
+                singleLine = true,
+                enabled = enabled,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.weight(0.3f),
+            )
+            Button(
+                onClick = { submit() },
+                enabled = enabled && typed != null && typed != ring,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                modifier = Modifier.weight(0.25f).height(32.dp).padding(start = 6.dp),
+            ) { Text("Set", fontSize = 12.sp) }
+        }
+    }
+    val limits = if (c.focusRingMin != null && c.focusRingMax != null) " (${c.focusRingMin}–${c.focusRingMax})" else ""
+    Item("Lens now", "${c.focusModeNow ?: "-"} ${c.focusRingNow ?: "-"}$limits")
+    c.focusError?.let { Item("Focus", it, Bad) }
 }
 
 /** ISO_400 -> 400; null for AUTO, FIXED and other non-numeric values. */
