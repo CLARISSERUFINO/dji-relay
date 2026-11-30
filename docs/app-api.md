@@ -178,7 +178,7 @@ reports per second for each key in the last window (snapshots not counted).
 | `reconnect` | `segment` |
 | `drop` | `count`, `consumer` |
 | `mime_changed` | `from`, `to` |
-| `camera_config_applied` | `reason`, `preset` (`OUTDOOR`/`INDOOR`), `config`, `steps`, `resent` (bool, when re-sent at streaming start) |
+| `camera_config_applied` | `reason`, `preset` (`OUTDOOR`/`SHADE`/`INDOOR`), `config`, `steps`, `resent` (bool, when re-sent at streaming start) |
 | `camera_config_snapshot` | `reason` (`periodic`, every 30 s), `preset`, `config` |
 | `camera_mode_changed` | `from`, `to`, `lock`, `action` (`restore` / `none`) |
 | `airlink_band` | `range`, `result` |
@@ -207,10 +207,16 @@ Camera presets applied by the app (on every aircraft connection and by a button)
 
 | Preset | ISO | Shutter | White balance | Anti-flicker |
 |---|---|---|---|---|
-| `OUTDOOR` | 100 | 1/1000 | 5500 K | off |
+| `OUTDOOR` (button "Sun") | 100 | 1/8000 | 5500 K | off |
+| `SHADE` | 100 | 1/1000 | 6500 K | off |
 | `INDOOR` | 400 | 1/120 | 4000 K | 60 Hz |
 
-Both: video mode, 3840×2160 at 60 (59.94) fps, MP4, manual exposure, colour profile
+`OUTDOOR` is for full sun: the lens is fixed at f/1.7 and there is no ND filter, so even
+1/8000 (the fastest shutter) is about half a stop bright. `SHADE` is for shade under
+trees or an overcast sky; `INDOOR` fits a bright room or lab (about 200 lux). Each preset
+can be edited in the app; exposure stays fixed during a capture.
+
+All: video mode, 3840×2160 at 60 (59.94) fps, MP4, manual exposure, colour profile
 normal (`NONE`), autofocus `AF`, radio band 5.8 GHz when offered (it is, in Brazil).
 
 ## 5. Telemetry dictionary

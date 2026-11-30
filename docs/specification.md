@@ -305,7 +305,7 @@ timeout, and failures are logged and shown.
 | 5 | `KeyVideoFileFormat` | MP4 |
 | 6 | `KeyExposureMode` = `MANUAL` | Required for ISO and shutter. Also keeps SSL-Vision's colour calibration valid |
 | 7 | `KeyISO`, `KeyShutterSpeed` | From the app preset; validate against the range keys |
-| 8 | `KeyWhiteBalance` | Fixed, for example 5500 K. Same reason as step 6 |
+| 8 | `KeyWhiteBalance` | Fixed, from the preset (5500 K in sun). Same reason as step 6 |
 | 9 | `KeyCameraColor` from `KeyCameraColorRange` | Read the range after steps 3–4 |
 | 10 | `KeyCameraFocusMode`, `KeyAntiFlicker` | Mini 3 Pro: `MANUAL`/`AF` only; antiflicker off outdoors |
 | 11 | `KeyCameraVideoCaptionEnabled` = true | Unless `KeySubtitlesSettable` is false. Accepted on the Mini 3 Pro, although `KeySubtitlesSettable` does not answer (V13) |
@@ -437,7 +437,7 @@ Each key holds one accepted value or a comma-separated list (e.g.
 | Field | Key | Source |
 |---|---|---|
 | `w`, `h`, `fps`, `mime` | `DRONE_EXPECT_WIDTH`, `_HEIGHT`, `_FPS`, `_MIME` | `frame` |
-| `preset` | `DRONE_EXPECT_PRESET` | `camera_config_*`: the app preset's name (`OUTDOOR`, `INDOOR`); an edited preset keeps its name |
+| `preset` | `DRONE_EXPECT_PRESET` | `camera_config_*`: the app preset's name (`OUTDOOR`, `SHADE`, `INDOOR`); an edited preset keeps its name |
 | `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`, `exposure_mode`, `wb_mode`, `color`, `subtitles` | `DRONE_EXPECT_BAND`, `_CAMERA_MODE`, `_RESOLUTION`, `_FRAME_RATE`, `_FILE_FORMAT`, `_EXPOSURE_MODE`, `_WB_MODE`, `_COLOR`, `_SUBTITLES` | `config` of `camera_config_*`; `camera_mode` also from `camera_mode_changed.to` |
 | `camera_config` | any camera key set | Fails when no camera settings arrive within 45 s of a stream start, or none for 90 s (the app sends a snapshot every 30 s); passes when they arrive again |
 
