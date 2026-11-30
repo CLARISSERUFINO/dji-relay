@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Session (spec 7.6): foreground service of type connectedDevice while live streaming
+         or a recording is on; its notification shows the session state. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- The RC-N1 is a USB accessory (same declarations as SampleCode-V5). -->
     <uses-feature
         android:name="android.hardware.usb.host"
@@ -46,6 +52,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".session.RelayService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Opened by Android when the RC-N1 is plugged in. @xml/accessory_filter is
              provided by the MSDK AAR (dji-sdk-v5-aircraft). -->

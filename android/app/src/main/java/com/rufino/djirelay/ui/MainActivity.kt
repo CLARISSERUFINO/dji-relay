@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +34,14 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.ACCESS_COARSE_LOCATION,
     )
 
+    // The session notification (spec 7.6) needs it from Android 13 on; without it the
+    // service still runs, with its notification hidden.
+    private val notificationPermission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        emptyArray()
+    }
+
     private var locationGranted by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
@@ -51,10 +60,13 @@ class MainActivity : ComponentActivity() {
 
         // SampleCode-V5 requests location before using the SDK.
         locationGranted = hasLocationPermission()
-        if (!locationGranted) permissionLauncher.launch(locationPermissions)
+        val missing = (locationPermissions + notificationPermission).filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF4DB6AC), onPrimary = Color.Black)) {
                 val state by SdkController.state.collectAsStateWithLifecycle()
                 val stream by StreamReceiver.stats.collectAsStateWithLifecycle()
                 val recorder by PhoneRecorder.state.collectAsStateWithLifecycle()

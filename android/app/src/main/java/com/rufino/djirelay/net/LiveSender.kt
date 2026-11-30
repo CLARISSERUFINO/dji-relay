@@ -2,6 +2,8 @@ package com.rufino.djirelay.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkAddress
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -51,6 +53,13 @@ object LiveSender {
     private const val QUEUE_CAPACITY = 30
     private const val DSCP_AF41 = 0x88
     private const val LATENCY_RING = 512
+    private const val SETTLE_MS = 1_500L
+    // Backlog after an outage: sent in bursts of PACE_BURST messages, PACE_SLEEP_MS apart
+    // (about 5000 messages/s), so that neither the phone, the access point nor the PC's
+    // receive buffer overflows.
+    private const val PACE_BACKLOG = 200
+    private const val PACE_BURST = 50
+    private const val PACE_SLEEP_MS = 10L
 
     private val _state = MutableStateFlow(LiveState())
     val state: StateFlow<LiveState> = _state.asStateFlow()
@@ -69,7 +78,9 @@ object LiveSender {
     // that sends what MessageBus publishes, and a 10 Hz clock beacon thread.
     @Volatile private var msgSocket: DatagramSocket? = null
     @Volatile private var msgRunning = false
-    private val msgQueue = java.util.concurrent.ArrayBlockingQueue<String>(4096)
+    // Holds the messages while the Wi-Fi network is away (about 2 min of telemetry);
+    // what does not fit is counted in messages_dropped (session_stop).
+    private val msgQueue = java.util.concurrent.LinkedBlockingDeque<String>(16384)
     private val msgDropped = java.util.concurrent.atomic.AtomicLong(0)
     private val msgSent = java.util.concurrent.atomic.AtomicLong(0)
     private val beaconsSent = java.util.concurrent.atomic.AtomicLong(0)
@@ -82,6 +93,16 @@ object LiveSender {
     private var thread: Thread? = null
     private var queue: FrameQueue? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // Network outage, for network_lost / network_restored (NFR4).
+    @Volatile private var lostAtMs: Long? = null
+    @Volatile private var lostAtNoNetwork = 0L
+    // The PC's address, and why there is no usable network (shown in the UI).
+    @Volatile private var pcAddress: InetAddress? = null
+    // When the current socket was opened: the held messages wait SETTLE_MS after it, because
+    // right after a network comes up the PC's MAC address is not resolved yet (ARP), and the
+    // kernel keeps only a few packets meanwhile, dropping the rest without an error.
+    @Volatile private var socketOpenedAtMs = 0L
+    @Volatile private var offReason: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
     /** Call once, from the Application. */
@@ -117,6 +138,8 @@ object LiveSender {
             return false
         }
         val pc = InetAddress.getByName(ip)
+        pcAddress = pc
+        offReason = null
         val target = InetSocketAddress(pc, LiveSettings.VIDEO_PORT)
         val msgTarget = InetSocketAddress(pc, LiveSettings.MESSAGE_PORT)
 
@@ -127,6 +150,7 @@ object LiveSender {
         queue = q
         segment = 0
         sawDetach = false
+        lostAtMs = null
         running = true
 
         acquireWifiLock()
@@ -134,7 +158,7 @@ object LiveSender {
 
         _state.value = LiveState(
             enabled = true, pcIp = ip, ssrc = "%08x".format(ssrc),
-            network = if (socket != null) "wifi" else "waiting for Wi-Fi",
+            network = if (socket != null) "wifi" else offReason ?: "waiting for Wi-Fi",
         )
         val session = MessageBus.newPhoneSession()
         msgQueue.clear()
@@ -255,7 +279,7 @@ object LiveSender {
                     val packets = packetizer.packetsBuilt
                     _state.update {
                         it.copy(
-                            network = if (socket != null) "wifi" else "waiting for Wi-Fi",
+                            network = if (socket != null) "wifi" else offReason ?: "waiting for Wi-Fi",
                             segment = segment,
                             framesSent = framesSent,
                             framesNoNetwork = framesNoNetwork,
@@ -322,16 +346,38 @@ object LiveSender {
     /** Sends what MessageBus publishes; ends when stopped and the queue is empty. */
     private fun messageLoop(target: InetSocketAddress) {
         val dgram = DatagramPacket(ByteArray(0), 0, target)
+        var burst = 0
         while (msgRunning || msgQueue.isNotEmpty()) {
+            // No Wi-Fi: the messages wait in the queue until the network is back (NFR4).
+            if (msgSocket == null) {
+                if (!msgRunning) break
+                Thread.sleep(100)
+                continue
+            }
+            if (msgRunning && SystemClock.elapsedRealtime() - socketOpenedAtMs < SETTLE_MS) {
+                Thread.sleep(50)
+                continue
+            }
+            if (msgQueue.size > PACE_BACKLOG && ++burst >= PACE_BURST) {
+                burst = 0
+                Thread.sleep(PACE_SLEEP_MS)
+            }
             val json = msgQueue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
-            val s = msgSocket ?: continue  // no Wi-Fi: the message is lost (counted by the PC as a seq gap)
+            // The network can go while this thread waits in poll: the message goes back to
+            // the head of the queue instead of being lost (network_lost is typically it).
+            val s = msgSocket
+            if (s == null) {
+                requeue(json)
+                continue
+            }
             val bytes = json.toByteArray(Charsets.UTF_8)
             dgram.setData(bytes, 0, bytes.size)
             try {
                 s.send(dgram)
                 msgSent.incrementAndGet()
             } catch (e: IOException) {
-                msgDropped.incrementAndGet()
+                requeue(json)
+                Thread.sleep(100)
             }
         }
     }
@@ -368,25 +414,85 @@ object LiveSender {
 
     // ---- Wi-Fi network and socket
 
+    private fun requeue(json: String) {
+        if (!msgQueue.offerFirst(json)) msgDropped.incrementAndGet()
+    }
+
+    /**
+     * The Wi-Fi network is used only if the PC's address is on it (in the subnet of one of
+     * its addresses): when the usual access point goes away the phone may join another
+     * known network, where the packets would be lost without notice (the PC never
+     * answers). Re-checked when the network's addresses change.
+     */
     private fun requestWifiNetwork() {
         val cm = appContext.getSystemService(ConnectivityManager::class.java)
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) {
-                openSocket(n)
-            }
+            override fun onAvailable(n: Network) = evaluate(n, cm.getLinkProperties(n))
+
+            override fun onLinkPropertiesChanged(n: Network, lp: LinkProperties) = evaluate(n, lp)
 
             override fun onLost(n: Network) {
-                if (n == network) {
-                    Log.w(TAG, "live: Wi-Fi network lost")
-                    closeSocket()
-                }
+                if (n == network) markLost("lost")
+                if (socket == null) offReason = null
             }
         }
         networkCallback = cb
         cm.requestNetwork(request, cb)
+    }
+
+    @Synchronized
+    private fun evaluate(n: Network, lp: LinkProperties?) {
+        val pc = pcAddress ?: return
+        val onLink = lp?.linkAddresses?.any { inSubnet(pc, it) } == true
+        if (onLink) {
+            offReason = null
+            if (network == n && socket != null) return
+            openSocket(n)
+            val lost = lostAtMs ?: return
+            lostAtMs = null
+            val downMs = SystemClock.elapsedRealtime() - lost
+            val notSent = _state.value.framesNoNetwork - lostAtNoNetwork
+            Log.i(TAG, "live: Wi-Fi network back after $downMs ms")
+            MessageBus.event("network_restored") { o ->
+                o.put("down_ms", downMs).put("frames_not_sent", notSent)
+            }
+        } else {
+            val addrs = lp?.linkAddresses?.joinToString() ?: "none"
+            offReason = "Wi-Fi without the PC"
+            Log.w(TAG, "live: Wi-Fi network $n does not contain the PC ${pc.hostAddress} (addresses $addrs); not sending")
+            if (network == n || socket != null) markLost("pc not on this network")
+        }
+    }
+
+    /** Stops sending and queues network_lost (sent with the messages held meanwhile). */
+    @Synchronized
+    private fun markLost(reason: String) {
+        Log.w(TAG, "live: Wi-Fi network unusable ($reason)")
+        closeSocket()
+        if (lostAtMs == null) {
+            lostAtMs = SystemClock.elapsedRealtime()
+            lostAtNoNetwork = _state.value.framesNoNetwork
+            MessageBus.event("network_lost") { it.put("reason", reason) }
+        }
+    }
+
+    /** True if [addr] is in the subnet of [la] (same family, first prefixLength bits equal). */
+    private fun inSubnet(addr: InetAddress, la: LinkAddress): Boolean {
+        val a = addr.address
+        val b = la.address.address
+        if (a.size != b.size) return false
+        var bits = la.prefixLength
+        var i = 0
+        while (bits > 0 && i < a.size) {
+            val mask = if (bits >= 8) 0xFF else (0xFF shl (8 - bits)) and 0xFF
+            if ((a[i].toInt() and mask) != (b[i].toInt() and mask)) return false
+            bits -= 8
+            i++
+        }
+        return true
     }
 
     private fun openSocket(n: Network) {
@@ -399,6 +505,7 @@ object LiveSender {
             val m = DatagramSocket()
             n.bindSocket(m)
             network = n
+            socketOpenedAtMs = SystemClock.elapsedRealtime()
             socket = s
             msgSocket = m
             Log.i(TAG, "live: socket bound to Wi-Fi network $n, traffic class 0x%02x".format(s.trafficClass))
