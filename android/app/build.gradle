@@ -28,7 +28,7 @@ android {
         minSdk Integer.parseInt(project.ANDROID_MIN_SDK_VERSION)
         targetSdk Integer.parseInt(project.ANDROID_TARGET_SDK_VERSION)
         versionCode 1
-        versionName '0.4.1-f4'
+        versionName '0.5.0-f5'
         manifestPlaceholders['API_KEY'] = djiApiKey
         ndk {
             //noinspection ChromeOsAbiSupport

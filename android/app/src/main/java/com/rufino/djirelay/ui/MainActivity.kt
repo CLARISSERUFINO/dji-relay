@@ -19,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rufino.djirelay.camera.DroneCamera
 import com.rufino.djirelay.net.LiveSender
 import com.rufino.djirelay.sdk.SdkController
 import com.rufino.djirelay.storage.PhoneRecorder
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
                 val recorder by PhoneRecorder.state.collectAsStateWithLifecycle()
                 val live by LiveSender.state.collectAsStateWithLifecycle()
                 val battery by TelemetryCollector.battery.collectAsStateWithLifecycle()
+                val camera by DroneCamera.state.collectAsStateWithLifecycle()
                 var pilotViewOn by rememberSaveable { mutableStateOf(true) }
                 StatusScreen(
                     state = state,
@@ -66,6 +68,7 @@ class MainActivity : ComponentActivity() {
                     recorder = recorder,
                     live = live,
                     battery = battery,
+                    camera = camera,
                     onPcIpChange = { ip -> LiveSender.setPcIp(ip) },
                     onLiveStreamingChange = { on ->
                         Log.i(SdkController.TAG, "live streaming ${if (on) "on" else "off"} requested")

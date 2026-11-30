@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.rufino.djirelay.telemetry.TelemetryCollector
+import com.rufino.djirelay.camera.DroneCamera
 
 /**
  * Same structure as SampleCode-V5's DJIAircraftApplication / DJIApplication (both are
@@ -34,10 +35,12 @@ class RelayApplication : Application() {
         StreamReceiver.start(appScope)
         PhoneRecorder.init(this)
         LiveSender.init(this)
+        DroneCamera.init(this)
         // Telemetry keys are subscribed once the app is registered (spec 7.2 step 6).
         appScope.launch {
             SdkController.state.first { it.registered }
             TelemetryCollector.start(appScope)
+            DroneCamera.start(appScope)
         }
     }
 }

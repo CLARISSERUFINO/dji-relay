@@ -14,6 +14,7 @@ import com.rufino.djirelay.BuildConfig
 import com.rufino.djirelay.rtp.RtpPacketizer
 import com.rufino.djirelay.sdk.SdkController
 import com.rufino.djirelay.telemetry.TelemetryCollector
+import com.rufino.djirelay.camera.DroneCamera
 import com.rufino.djirelay.sdk.SdkController.TAG
 import com.rufino.djirelay.stream.FrameQueue
 import com.rufino.djirelay.stream.StreamReceiver
@@ -144,6 +145,7 @@ object LiveSender {
         msgRunning = true
         msgThread = Thread({ messageLoop(msgTarget) }, "LiveMessages").also { it.start() }
         TelemetryCollector.snapshot("live streaming started")
+        DroneCamera.resendApplied()
         beaconThread = Thread({ beaconLoop(msgTarget) }, "ClockBeacon").also { it.start() }
         val st = StreamReceiver.stats.value
         MessageBus.event("session_start") { o ->

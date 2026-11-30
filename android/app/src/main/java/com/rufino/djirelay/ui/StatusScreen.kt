@@ -35,12 +35,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rufino.djirelay.camera.CameraPreset
+import com.rufino.djirelay.camera.CameraState
+import com.rufino.djirelay.camera.DroneCamera
+import com.rufino.djirelay.camera.PresetName
 import com.rufino.djirelay.net.LiveSettings
 import com.rufino.djirelay.net.LiveState
 import com.rufino.djirelay.sdk.SdkState
 import com.rufino.djirelay.storage.RecorderState
 import com.rufino.djirelay.stream.StreamStats
 import com.rufino.djirelay.telemetry.BatteryState
+import dji.sdk.keyvalue.value.camera.CameraISO
+import dji.sdk.keyvalue.value.camera.CameraShutterSpeed
 import dji.sdk.keyvalue.value.common.ComponentIndexType
 
 private val Ok = Color(0xFF81C784)
@@ -63,6 +69,7 @@ fun StatusScreen(
     recorder: RecorderState,
     live: LiveState,
     battery: BatteryState,
+    camera: CameraState,
     onPcIpChange: (String) -> Unit,
     onLiveStreamingChange: (Boolean) -> Unit,
     locationGranted: Boolean,
@@ -78,6 +85,7 @@ fun StatusScreen(
                 recorder = recorder,
                 live = live,
                 battery = battery,
+                camera = camera,
                 onPcIpChange = onPcIpChange,
                 onLiveStreamingChange = onLiveStreamingChange,
                 locationGranted = locationGranted,
@@ -126,6 +134,7 @@ private fun StatusPanel(
     recorder: RecorderState,
     live: LiveState,
     battery: BatteryState,
+    camera: CameraState,
     onPcIpChange: (String) -> Unit,
     onLiveStreamingChange: (Boolean) -> Unit,
     locationGranted: Boolean,
@@ -238,6 +247,8 @@ private fun StatusPanel(
         Item("Free space", "%.1f GB".format(recorder.freeBytes / 1e9))
         recorder.error?.let { Item("Error", it, Bad) }
 
+        CameraSection(camera)
+
         Section("Controls")
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Pilot view", color = Color.White, modifier = Modifier.weight(1f))
@@ -274,3 +285,122 @@ private fun Item(label: String, value: String, valueColor: Color = Color.White) 
 private fun Placeholder(text: String) {
     Text(text, color = Neutral)
 }
+
+/** Drone camera, recording and gimbal (spec 7.9, 7.11). Actions go to [DroneCamera]. */
+@Composable
+private fun CameraSection(c: CameraState) {
+    Section("Drone camera")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (name in PresetName.entries) {
+            val selected = name == c.presetName
+            Button(
+                onClick = { DroneCamera.selectPreset(name) },
+                enabled = !c.applying,
+                colors = if (selected) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(containerColor = Color(0xFF37474F)),
+                modifier = Modifier.weight(1f),
+            ) { Text(name.label) }
+        }
+    }
+    val isoOptions = c.isoRange.filter { isoValue(it) != null }.ifEmpty { CameraISO.entries.filter { isoValue(it) != null } }
+    Stepper("ISO", c.preset.iso, isoOptions, { isoValue(it)?.toString() ?: it.name }, !c.applying) { v ->
+        DroneCamera.editPreset { it.copy(iso = v) }
+    }
+    val shutterOptions = c.shutterRange.filter { shutterLabel(it) != null }
+        .ifEmpty { CameraShutterSpeed.entries.filter { shutterLabel(it) != null } }
+    Stepper("Shutter", c.preset.shutter, shutterOptions, { shutterLabel(it) ?: it.name }, !c.applying) { v ->
+        DroneCamera.editPreset { it.copy(shutter = v) }
+    }
+    val wbOptions = (CameraPreset.WB_MIN_K..CameraPreset.WB_MAX_K step CameraPreset.WB_STEP_K).toList()
+    Stepper("White balance", c.preset.wbKelvin, wbOptions, { "$it K" }, !c.applying) { v ->
+        DroneCamera.editPreset { it.copy(wbKelvin = v) }
+    }
+    Item("Colour / focus", "${c.preset.color.name} / ${c.preset.focus.name}")
+    Item("Anti-flicker", c.preset.antiFlicker.name.removePrefix("ANTI_FLICKER_"))
+    Button(
+        onClick = { DroneCamera.apply("button") },
+        enabled = c.connected && !c.applying && !c.recording,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (c.applying) "Applying ${c.step ?: ""}" else "Apply preset") }
+    Item(
+        "Config",
+        c.lastApply ?: "-",
+        when {
+            c.lastApply == null -> Neutral
+            c.lastApply.startsWith("OK") -> Ok
+            else -> Bad
+        },
+    )
+    c.lastSteps.filter { !it.ok }.forEach {
+        Item(
+            "  ${it.step}. ${it.title}",
+            if (it.unsupported) "not supported" else it.error ?: "failed",
+            if (it.unsupported) Warn else Bad,
+        )
+    }
+    Item("Band", c.band ?: "-")
+    Item("Camera mode", c.cameraMode ?: "-", if (c.cameraMode == null || c.cameraMode == "VIDEO_NORMAL") Color.White else Bad)
+    c.applied?.let { a ->
+        Item("Video", "${a.optString("resolution", "-").removePrefix("RESOLUTION_")} ${a.optString("frame_rate", "").removePrefix("RATE_")}")
+    }
+    Item("Subtitles", when (c.subtitles) { null -> "-"; true -> "on"; false -> "off" })
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Lock camera mode", color = Color.White, modifier = Modifier.weight(1f))
+        Switch(checked = c.modeLock, onCheckedChange = { DroneCamera.setModeLock(it) })
+    }
+
+    Section("Drone recording (microSD)")
+    Item(
+        "State",
+        if (c.recording) "recording %d:%02d".format(c.recordingTimeS / 60, c.recordingTimeS % 60) else "stopped",
+        if (c.recording) Bad else Neutral,
+    )
+    Item("Storage", c.storage ?: "-")
+    c.recordError?.let { Item("Error", it, Bad) }
+    Button(
+        onClick = { if (c.recording) DroneCamera.stopRecording() else DroneCamera.startRecording() },
+        enabled = c.connected,
+        colors = if (c.recording) ButtonDefaults.buttonColors(containerColor = Bad) else ButtonDefaults.buttonColors(),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (c.recording) "Stop drone recording" else "Start drone recording") }
+    Button(
+        onClick = { DroneCamera.gimbalNadir() },
+        enabled = c.connected,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Gimbal nadir (−90°)") }
+    c.gimbal?.let { Item("Gimbal", it, if (it == "OK") Ok else Bad) }
+}
+
+/** "‹ value ›" selector over [options]; [enabled] false while a preset is being applied. */
+@Composable
+private fun <T> Stepper(label: String, value: T, options: List<T>, show: (T) -> String, enabled: Boolean, onChange: (T) -> Unit) {
+    val i = options.indexOf(value)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, color = Neutral, fontSize = 13.sp, modifier = Modifier.weight(0.45f))
+        Button(
+            onClick = { onChange(options[if (i <= 0) 0 else i - 1]) },
+            enabled = enabled && options.isNotEmpty() && i != 0,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            modifier = Modifier.width(36.dp).height(32.dp),
+        ) { Text("‹") }
+        Text(
+            show(value),
+            color = if (i < 0) Bad else Color.White,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.weight(0.4f).padding(horizontal = 6.dp),
+        )
+        Button(
+            onClick = { onChange(options[if (i < 0) 0 else minOf(i + 1, options.size - 1)]) },
+            enabled = enabled && options.isNotEmpty() && i != options.size - 1,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            modifier = Modifier.width(36.dp).height(32.dp),
+        ) { Text("›") }
+    }
+}
+
+/** ISO_400 -> 400; null for AUTO, FIXED and other non-numeric values. */
+private fun isoValue(iso: CameraISO): Int? = iso.name.removePrefix("ISO_").toIntOrNull()
+
+/** SHUTTER_SPEED1_1000 -> "1/1000"; null for values that are not 1/n s. */
+private fun shutterLabel(s: CameraShutterSpeed): String? =
+    s.name.removePrefix("SHUTTER_SPEED1_").takeIf { it != s.name && it.all(Char::isDigit) }?.let { "1/$it" }
