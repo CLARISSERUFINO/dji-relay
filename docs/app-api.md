@@ -179,7 +179,7 @@ reports per second for each key in the last window (snapshots not counted).
 | `drop` | `count`, `consumer` |
 | `mime_changed` | `from`, `to` |
 | `camera_config_applied` | `reason`, `preset` (`OUTDOOR`/`SHADE`/`INDOOR`), `config`, `steps`, `resent` (bool, when re-sent at streaming start) |
-| `camera_config_snapshot` | `reason` (`periodic`, every 30 s), `preset`, `config` |
+| `camera_config_snapshot` | `reason` (`periodic`, every 30 s; `focus locked` / `focus moved` / `focus auto` after a focus control), `preset`, `config` |
 | `camera_mode_changed` | `from`, `to`, `lock`, `action` (`restore` / `none`) |
 | `airlink_band` | `range`, `result` |
 | `record_start_requested` | — |
@@ -195,7 +195,7 @@ reports per second for each key in the last window (snapshots not counted).
 {"band":"BAND_5_DOT_8G","camera_mode":"VIDEO_NORMAL","resolution":"RESOLUTION_3840x2160",
  "frame_rate":"RATE_60FPS","file_format":"MP4","exposure_mode":"MANUAL","iso":"ISO_400",
  "shutter":"SHUTTER_SPEED1_120","wb_mode":"MANUAL","wb_kelvin":4000,"color":"NONE",
- "focus_mode":"AF","anti_flicker":"ANTI_FLICKER_60HZ","subtitles":true,
+ "focus_mode":"AF","focus_ring":512,"anti_flicker":"ANTI_FLICKER_60HZ","subtitles":true,
  "codec_set":null,"codec_set_ok":false}
 ```
 
@@ -212,12 +212,16 @@ Camera presets applied by the app (on every aircraft connection and by a button)
 | `INDOOR` | 400 | 1/120 | 4000 K | 60 Hz |
 
 `OUTDOOR` is for full sun: the lens is fixed at f/1.7 and there is no ND filter, so even
-1/8000 (the fastest shutter) is about half a stop bright. `SHADE` is for shade under
+1/8000 (the fastest shutter) is about half a stop bright. At 4K 60 fps the aircraft accepts
+ISO 100–6400 and shutter 1/8000–1/60; the manual focus position runs from 0 to 98. `SHADE` is for shade under
 trees or an overcast sky; `INDOOR` fits a bright room or lab (about 200 lux). Each preset
 can be edited in the app; exposure stays fixed during a capture.
 
 All: video mode, 3840×2160 at 60 (59.94) fps, MP4, manual exposure, colour profile
-normal (`NONE`), autofocus `AF`, radio band 5.8 GHz when offered (it is, in Brazil).
+normal (`NONE`), autofocus `AF` by default, radio band 5.8 GHz when offered (it is, in Brazil).
+Each preset can switch to manual focus: "Lock here" holds the lens where autofocus left it
+(`focus_mode` `MANUAL`, `focus_ring` = lens position, no documented unit), a typed position moves it, "Auto"
+returns to `AF`.
 
 ## 5. Telemetry dictionary
 

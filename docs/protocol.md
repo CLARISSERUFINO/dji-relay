@@ -134,7 +134,7 @@ same `telemetry`, `event` and `key_rates` messages to its `messages.jsonl`.
 | `drop` | `count`, `consumer` (`live`): frames dropped by the live queue |
 | `mime_changed` | `from`, `to` |
 | `camera_config_applied` | `reason` (`aircraft connected`, `button`), `preset` (`OUTDOOR`, `SHADE`, `INDOOR`), `config` (read-back, below), `steps`: one `{step, title, ok, unsupported, value, error}` per step of spec 7.9 (`unsupported`: the aircraft does not handle the key, `REQUEST_HANDLER_NOT_FOUND`). Sent again with `resent: true` when live streaming starts, since the preset is usually applied before |
-| `camera_config_snapshot` | `reason` (`periodic`, every 30 s while the aircraft is connected), `preset`, `config` |
+| `camera_config_snapshot` | `reason` (`periodic`, every 30 s while the aircraft is connected; `focus locked`, `focus moved`, `focus auto` after a focus control), `preset`, `config` |
 | `airlink_band` | `range` (offered `FrequencyBand` names), `result` (`BAND_5_DOT_8G` after a change, which waits until the aircraft has reported it for 3 s; `BAND_5_DOT_8G (already set)`; or `not offered, unchanged`) |
 | `camera_mode_changed` | `from`, `to` (`CameraMode` names), `lock` (bool), `action` (`restore`: the app sets `VIDEO_NORMAL` again; `none`) |
 | `record_start_requested` | — (the user pressed "Start drone recording") |
@@ -147,7 +147,7 @@ same `telemetry`, `event` and `key_rates` messages to its `messages.jsonl`.
 `config` in `camera_config_*` (enum names, not codes; a field that cannot be read is
 left out): `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`,
 `exposure_mode`, `iso`, `shutter`, `wb_mode`, `wb_kelvin`, `color`, `focus_mode`,
-`anti_flicker`, `subtitles_settable`, `subtitles`, and `codec_set` / `codec_set_ok`:
+`focus_ring` (lens position, no documented unit), `anti_flicker`, `subtitles_settable`, `subtitles`, and `codec_set` / `codec_set_ok`:
 `KeyVideoCodecFormat` can only be set in MSDK 5.20.1, so these report the value the
 app set and whether the drone accepted it (the codec itself is checked on the file).
 

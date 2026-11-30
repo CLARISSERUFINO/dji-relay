@@ -307,7 +307,7 @@ timeout, and failures are logged and shown.
 | 7 | `KeyISO`, `KeyShutterSpeed` | From the app preset; validate against the range keys |
 | 8 | `KeyWhiteBalance` | Fixed, from the preset (5500 K in sun). Same reason as step 6 |
 | 9 | `KeyCameraColor` from `KeyCameraColorRange` | Read the range after steps 3–4 |
-| 10 | `KeyCameraFocusMode`, `KeyAntiFlicker` | Mini 3 Pro: `MANUAL`/`AF` only; antiflicker off outdoors |
+| 10 | `KeyAntiFlicker`, `KeyCameraFocusMode`, `KeyCameraFocusRingValue` | Anti-flicker off outdoors. Focus from the preset: `AF` (default) or `MANUAL` at the preset's saved lens position |
 | 11 | `KeyCameraVideoCaptionEnabled` = true | Unless `KeySubtitlesSettable` is false. Accepted on the Mini 3 Pro, although `KeySubtitlesSettable` does not answer (V13) |
 | 12 | Read back everything → `camera_config_applied` | Repeated every 30 s and on reconnection (`camera_config_snapshot`) |
 
@@ -315,6 +315,7 @@ timeout, and failures are logged and shown.
 - Recording: `KeyStartRecord` / `KeyStopRecord` (`performAction`), confirmed by `KeyIsRecording`.
 - Gimbal: `GimbalKey.KeyRotateByAngle` with `GimbalAngleRotation(mode = ABSOLUTE_ANGLE, pitch = −90.0, rollIgnored = true, yawIgnored = true, duration ≈ 1 s)`.
 - The preset is edited and persisted in the app.
+- Manual focus (per preset): "Lock here" reads `KeyCameraFocusRingValue` (the lens position, no documented unit; typically where AF left it), sets `KeyCameraFocusMode` = `MANUAL` and that position, and saves both in the preset; a typed position ("Set") moves it, clamped to `KeyCameraFocusRingMinValue` / `MaxValue`; "Auto" sets `AF`. Each acts on the drone at once (not while recording) and sends a `camera_config_snapshot`.
 
 ### 7.10 Phone recording
 
@@ -438,7 +439,7 @@ Each key holds one accepted value or a comma-separated list (e.g.
 |---|---|---|
 | `w`, `h`, `fps`, `mime` | `DRONE_EXPECT_WIDTH`, `_HEIGHT`, `_FPS`, `_MIME` | `frame` |
 | `preset` | `DRONE_EXPECT_PRESET` | `camera_config_*`: the app preset's name (`OUTDOOR`, `SHADE`, `INDOOR`); an edited preset keeps its name |
-| `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`, `exposure_mode`, `wb_mode`, `color`, `subtitles` | `DRONE_EXPECT_BAND`, `_CAMERA_MODE`, `_RESOLUTION`, `_FRAME_RATE`, `_FILE_FORMAT`, `_EXPOSURE_MODE`, `_WB_MODE`, `_COLOR`, `_SUBTITLES` | `config` of `camera_config_*`; `camera_mode` also from `camera_mode_changed.to` |
+| `band`, `camera_mode`, `resolution`, `frame_rate`, `file_format`, `exposure_mode`, `wb_mode`, `color`, `focus_mode`, `subtitles` | `DRONE_EXPECT_BAND`, `_CAMERA_MODE`, `_RESOLUTION`, `_FRAME_RATE`, `_FILE_FORMAT`, `_EXPOSURE_MODE`, `_WB_MODE`, `_COLOR`, `_FOCUS_MODE`, `_SUBTITLES` | `config` of `camera_config_*`; `camera_mode` also from `camera_mode_changed.to` |
 | `camera_config` | any camera key set | Fails when no camera settings arrive within 45 s of a stream start, or none for 90 s (the app sends a snapshot every 30 s); passes when they arrive again |
 
 The video codec cannot be read from the aircraft (V12) and is checked on the 4K file.
