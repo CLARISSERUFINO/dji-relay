@@ -20,7 +20,7 @@ All repositories live under `~/PUC/`:
 | Database and dashboards | PostgreSQL, Grafana (optional), DBeaver (optional) |
 | Offline analysis (`ssl-aggregator/analysis`) | Python 3 virtual environment |
 | AI assistant | Claude Code: VS Code extension, CLI, or the Android Studio plugin |
-| Target phone | Samsung Galaxy S25, Android 15 |
+| Target phone | Samsung Galaxy A05s (SM-A057M), Android 15 |
 | Vision | SSL-Vision (live, reading the drone through a v4l2loopback virtual camera) |
 | GPU | NVIDIA RTX 5080 (hardware H.264 decoding for SSL-Vision injection and the live display) |
 
@@ -225,6 +225,9 @@ Checks:
 - **AP radios:**
   - 5 GHz on channel 36, 80 MHz, for the phone.
   - 2.4 GHz kept on for the robot, because the ESP8266 has no 5 GHz radio.
+- **IGMP snooping off.** On an OpenWrt access point with snooping and its querier on, the
+  robot's multicast stopped reaching the PC for about 2 min every 6 min 24 s, although the
+  PC answered every IGMP query (F6, E5). Without snooping no packet was lost.
 - **Robot multicast interface:** if the PC has more than one network interface (for example Ethernet plus Wi-Fi), set `ROBOT_MCAST_IFACE` in `ssl-aggregator`'s `.env` to the **IP address of the Ethernet interface**. Otherwise the multicast join may go out through the wrong interface (see "Multi-homed host" in `ssl-aggregator`'s README). The interface addresses are shown by:
 
   ```bash
@@ -477,7 +480,7 @@ The Android emulator is not useful here: the MSDK needs the real controller over
 
 ---
 
-## 7. Galaxy S25 setup
+## 7. Phone setup (Galaxy A05s)
 
 ### 7.1 Developer options and wireless debugging
 
@@ -538,7 +541,9 @@ share the channel with the video.
 
 - **Battery:** **Settings → Battery → Background usage limits → Never sleeping apps** → add the app. Also set the app's battery usage to **Unrestricted** (**Settings → Apps → <app> → Battery**).
 - **Wi-Fi:** turn off **Switch to mobile data** (**Settings → Connections → Wi-Fi → ⋮ → Intelligent Wi-Fi**). Turn off mobile data on this phone, since it is dedicated to this job.
-- **DJI Fly:** it may stay installed, but it must be **closed** while the relay app runs. Only one app at a time can use the RC-N1.
+- **DJI Fly:** installed, for the QuickTransfer of the 4K files. It must be **closed** while the relay app runs: only one app at a time can use the RC-N1. Do not accept its offers to update the aircraft or RC firmware; the relay is tested with the firmware in use.
+- **App updates:** turn off the Play Store's automatic updates, and do not install apps right before a capture. On the A05s an app install, and the optimisation Android runs after it, slowed the drone stream to the phone to about 23 fps with pauses.
+- **Settings to enter again on a new phone:** the PC IP in the relay app, the selected preset and its edits, the manual focus.
 
 ---
 

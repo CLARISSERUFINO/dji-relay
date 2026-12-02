@@ -98,7 +98,7 @@ the phone.
  DJI Mini 3 Pro ──(DJI O3, forced to 5.8 GHz)──> RC-N1 (RC231)
    │ records 4K/60 H.265 + .SRT on microSD             │ USB
    │                                                   v
-   │                    Galaxy S25 (Android 15) — App (Kotlin, Compose, MSDK 5.20.1)
+   │                    Galaxy A05s (Android 15) — App (Kotlin, Compose, MSDK 5.20.1)
    │                     ├─ RTP (RFC 6184 + RFC 8285 ext.) ─────── UDP unicast :5600 ─┐
    │                     └─ frame / telemetry / event / clock JSON ─ UDP unicast :5601 ─┤
    │                                                                                     │
@@ -160,10 +160,10 @@ events and clock beacons.
 |---|---|
 | Drone | DJI Mini 3 Pro (supported by MSDK 5.20.1; check the firmware against the release notes) |
 | Controller | DJI RC-N1 (RC231). The DJI RC with a built-in screen is not supported by the MSDK |
-| Phone | Samsung Galaxy S25, Android 15, dedicated to this job, mobile data off |
+| Phone | Samsung Galaxy A05s (SM-A057M), Android 15, dedicated to this job, mobile data off (first tests on a Galaxy S25) |
 | PC | Ubuntu 24.04, RTX 5080, **Ethernet** to the AP, fixed IP (DHCP reservation). Runs SSL-Vision, the loggers and PostgreSQL |
 | Robot | ESP8266 on the **same AP, 2.4 GHz**; multicast `239.0.0.1:10001` |
-| AP | Dual-band, with internet. **5 GHz: channel 36, 80 MHz, no DFS**, for the phone. Not 149–161 (overlaps the drone's 5.8 GHz band). **2.4 GHz** kept on, for the robot only |
+| AP | Dual-band, with internet. **5 GHz: channel 36, 80 MHz, no DFS**, for the phone. Not 149–161 (overlaps the drone's 5.8 GHz band). **2.4 GHz** kept on, for the robot only. **IGMP snooping off** (F6, E5) |
 | DJI app | Package name **`com.rufino.djirelay`**, App Key from developer.dji.com (see README) |
 
 **Radio plan.** The DJI O3 link can use 2.4 GHz or 5.8 GHz. On 2.4 GHz it would
